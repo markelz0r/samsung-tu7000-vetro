@@ -9,7 +9,7 @@
 > firmware `T-KTSU2DEUC-2743.0` (Tizen 5.5, 2020). The root route modifies a
 > read-only system partition and its values are exact for this build only
 > ([`docs/TU7000-OFFSETS.md`](docs/TU7000-OFFSETS.md)). Do not use it on another
-> model or firmware, and keep this repository private: see
+> model or firmware, and only on a TV you own or are authorized to administer; see
 > [`SECURITY.md`](SECURITY.md#tu7000-root-research).
 
 ## Why this fork exists

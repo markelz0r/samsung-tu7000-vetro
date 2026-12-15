@@ -1,6 +1,6 @@
 # Repository notice
 
-This repository is a private working fork for a rooted Samsung
+This repository is a working fork for a rooted Samsung
 `UE50TU7020KXXU` running `T-KTSU2DEUC-2743.0`.
 
 ## Vetro
@@ -51,5 +51,5 @@ private key, account password, TV DUID, serial number, MAC address, LAN
 address, raw log, device run directory or diagnostic export is included.
 
 The exact firmware key and persistence offset are documented in
-`docs/TU7000-OFFSETS.md` for private research. That file is build-specific and
+`docs/TU7000-OFFSETS.md`. That file is build-specific and
 must not be assumed valid for another television.

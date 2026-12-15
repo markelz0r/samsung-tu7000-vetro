@@ -1,10 +1,10 @@
 # TU7000 firmware key and persistence offsets
 
-> **Research data — private repository only.**
+> **Research data — authorized use only.**
 > These values are specific to the exact model and firmware below. They are not
 > interchangeable with another model, firmware revision, partition layout or
-> device. Do not publish this file, a firmware image, decrypted output, or a
-> built run without a separate legal and security review.
+> device. A Samsung firmware image, decrypted output, and a built run are not
+> in this repository; do not redistribute them.
 >
 > Use only on a television you own or are explicitly authorized to administer.
 > A wrong write can make the device unusable. The builder's hash gates are the

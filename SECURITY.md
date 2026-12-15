@@ -59,15 +59,15 @@ private fields but can still reveal installed software; review it before posting
 
 ## TU7000 root research
 
-This fork also contains a private snapshot of the MIT-licensed `tiz0wn` root
+This fork also contains a vendored snapshot of the MIT-licensed `tiz0wn` root
 research project and exact values for one firmware build. The root chain
 modifies a read-only system partition and can make a television unusable.
 Never bypass its image, offset, window, backup or rollback gates, and never
 reuse its values on another model or firmware.
 
 `docs/TU7000-OFFSETS.md` contains a firmware-container key and persistence
-geometry. Keep this repository private unless that document and the vendored
-root chain have passed a separate legal, disclosure and security review.
+geometry. These values are exact to this firmware build; never reuse that document or the vendored
+root chain on another model or firmware, and use it only on a television you own or are authorized to administer.
 Do not open issues or pull requests containing firmware, decrypted images,
 device identifiers, LAN addresses, logs, run directories, certificates,
 passwords, private keys or generated WGTs.
