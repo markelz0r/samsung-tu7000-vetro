@@ -35,6 +35,7 @@ Root setup is documented in [`TU7000-ROOTING.md`](TU7000-ROOTING.md).
 | Launcher home code | `63` (Home), as on stock |
 | Info token | `188`, held back by the bridge |
 | Home claim at start | `--claim-at-start`, kept by the service |
+| Open at power-on | `--open-at-power-on` (dashboard switch, on by default); `--powered-on` for a start made for a power-on |
 
 The launcher DLL is run by absolute path from the installed WGT. The service
 does not require `/usr/bin/dotnet`.
@@ -111,6 +112,59 @@ The TU7000 profile therefore:
 Nothing is restarted for the claim. Switching the launcher off stops the
 process, which releases the grab, and removes the claim file. The Remapper's
 Home goes through the same claim file, so it follows the same state.
+
+## Open at power-on
+
+The launcher opens by itself when the TV is switched on, from standby or from
+cold, as if Home had been pressed: untouched, it closes after 20 s. The switch
+is in the dashboard under Vetro UI → Launcher → Home and sources → **Open at
+power-on**, on by default. It is a start argument (`--open-at-power-on`), so
+turning it on or off restarts the launcher. The custom launcher mode never
+opens the dock, so there the switch is only saved.
+
+The launcher usually lives through a standby: the TV freezes it and thaws it
+at the wake. It watches for the power-on itself, once a second
+(`dock/src/Core/PowerOn.cs`), from two signals:
+
+1. deviced's power state, `memory/pm/state` (1 on, 2 dimmed, 3 screen off,
+   4 standby, 5 sleep), read in the process through `vconf_get_int`. An off
+   state seen before the freeze is enough;
+2. the wall clock against the monotonic one. This kernel (4.1) does not add
+   the time spent asleep to `CLOCK_BOOTTIME` (its offset in
+   `/proc/timer_list` stays 0) and the monotonic clock stops, but the TV sets
+   its wall clock again after the wake, so `CLOCK_REALTIME - CLOCK_MONOTONIC`
+   jumps by about the time the TV was off. A jump of 10 s or more counts. This
+   catches a freeze that came too soon after the power key for a tick to see
+   the off state.
+
+After either one, the dock opens once the screen has been on for 1.5 s, so
+the TV's own picture comes first. A wake with the screen off (a standby task
+at night) opens nothing until the screen comes on. Picture Off and the
+launcher's own Screen off count as off too: the dock opens when the screen
+comes back. A power state that cannot be read counts as on, so the clock
+decides alone.
+
+A launcher that starts for a power-on is told so (`--powered-on`) and opens
+once the screen is on. The service adds it to the supervision's start of a
+launcher that is not running when the start is in the boot window of the
+service run that came up with the TV (a cold boot), or within 2 minutes of a
+wake the supervision saw (the TV may end the launcher at power-off). A restart
+after a crash while the TV is on opens nothing (`dock.js powerOnStart`).
+
+The launcher log shows each step: `power: power state 4 (screen off)`,
+`power: the wall clock moved 188 s against the monotonic one: the TV was in
+standby`, `power: the TV was switched on: the dock opens`.
+
+Tried on the TV on 2026-12-15: a 19 s off and on was seen by the power state
+(4, then 1; no freeze), and a standby of about three minutes by the clock (the
+freeze came before a tick saw state 4). Both times the dock opened about 2 s
+after the screen came on. The start after a cold boot (`--powered-on`) is
+covered by the tests only.
+
+The switch is saved in the Settings file when the launcher has it, and
+skipped, with the reason, when such a file is loaded on a Vetro without it.
+The stock profile is unchanged: it keeps upstream's `showAtPowerOn` for 2022
+and later firmware, and has no switch.
 
 ## Volume response
 

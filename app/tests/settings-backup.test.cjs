@@ -54,6 +54,20 @@ const curOf = (s, extra) => Object.assign({sections: b.build(s).sections, root: 
 const same = b.plan(b.parse(text), curOf(src));
 assert.equal(same.steps.length, 0); assert.equal(same.blocked.length + same.skipped.length, 0); assert.equal(same.same.length, b.SECTIONS.length);
 
+// The TU7000 fork's Open at power-on: saved only where the launcher has it (the status gives it); loaded, it is set again on such a TV and
+// skipped, with the reason, on one whose Vetro does not have it.
+{
+    const withPowerOn = on => Object.assign({}, src, {dock: Object.assign({}, dock, {openAtPowerOn: on})});
+    const tu = b.build(withPowerOn(false));
+    assert.equal(tu.sections.launcher.openAtPowerOn, false, 'saved where the status has it');
+    assert.ok(!('openAtPowerOn' in file.sections.launcher), 'not saved where it does not');
+    const powerSteps = p => p.steps.filter(s => (s.body || {}).action === 'openAtPowerOn').map(s => s.body);
+    assert.deepEqual(powerSteps(b.plan(b.parse(JSON.stringify(tu)), curOf(withPowerOn(true)))), [{action: 'openAtPowerOn', on: false}], 'set again on a TU7000');
+    const onStock = b.plan(b.parse(JSON.stringify(tu)), curOf(src));
+    assert.deepEqual(powerSteps(onStock), [], 'never sent to a launcher that does not have it');
+    assert.ok(onStock.skipped.some(s => s.label === 'Open at power-on off' && /does not open by itself/.test(s.reason)), 'and the plan says why');
+}
+
 // 4. A fresh TV (defaults, Shard not installed yet), with root
 const fresh = {appVersion: '0.7.1', root: true, dock: {enabled: false, closeIdleHome: true, volumeEdge: 'left', appStore: 'tvstore', cards: []}, tuner: {enabled: false}, rules: [],
     wins: {}, multiscreen: true, keyGuides: false, perf: {on: true, keepOpen: []}, keepRemoved: true, quickOff: [], dns: {enabled: false, domains: []},

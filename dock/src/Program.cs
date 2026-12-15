@@ -2721,6 +2721,42 @@ namespace Launcher
             return 0;
         }
 
+        // --open-at-power-on (the TU7000 fork): the dock opens by itself when the TV is switched on (PowerOnWatch says when). One timer for
+        // the life of the process, one vconf read and two clock reads a second; nothing at all without the flag or in custom launcher mode.
+        private static PowerOnWatch _powerOn;
+        private static readonly Efl.TaskCb PowerOnCb = OnPowerOnTick;
+
+        private static void StartPowerOnWatch(bool poweredOn)
+        {
+            _powerOn = new PowerOnWatch(poweredOn);
+            Log("power: the dock opens when the TV is switched on" + (_powerOn.Note != null ? "; " + _powerOn.Note : ""));
+            Efl.ecore_timer_add(PowerOnWatch.TickSeconds, PowerOnCb, IntPtr.Zero);
+        }
+
+        private static byte OnPowerOnTick(IntPtr data)
+        {
+            try
+            {
+                int state;
+                if (Efl.vconf_get_int(PowerOnWatch.StateKey, out state) != 0) state = -1;
+                double now = Efl.ecore_time_get();
+                double wall = (DateTime.UtcNow - DateTime.UnixEpoch).TotalSeconds;
+                bool open = _powerOn.Tick(state, wall - now, now);
+                if (_powerOn.Note != null) Log("power: " + _powerOn.Note);
+                if (open)
+                {
+                    // As the service's `show`: a dock that is up already only has its idle time started again.
+                    ClosePad();
+                    _perfWhy = "power-on";
+                    if (!DockActive) ProbeBegin("power on");
+                    ShowDock();
+                    ProbeHandlerDone();
+                }
+            }
+            catch (Exception ex) { Log("power: " + ex.GetType().Name + " " + ex.Message); }
+            return 1;   // keep the timer
+        }
+
         // The key events of ecore_input, for the claimed Home while the window is hidden (evas drops a key for a window that is not shown).
         private static readonly Efl.EventCb EcoreKeyCb = OnEcoreKey;
         private static int _ecoreKeyDown = -1;
@@ -3281,6 +3317,7 @@ namespace Launcher
                 if (_claim.Enabled) PreloadEcoreKeyEvent();
                 DrainStartupInput();   // after the collection: a Home answered here goes straight to its first frame
                 if (_claim.Enabled && Flag(args, "--claim-at-start")) Efl.ecore_timer_add(ClaimAtStartSeconds, ClaimAtStartCb, IntPtr.Zero);
+                if (_homeLaunch == null && Flag(args, "--open-at-power-on")) StartPowerOnWatch(Flag(args, "--powered-on"));
                 Log("elm_run");
                 Efl.elm_run();
                 Log("elm_run returned");

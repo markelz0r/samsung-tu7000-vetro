@@ -26,6 +26,8 @@ var STOCK = {
     homeToken: null,
     // The launcher's reader hears Home (63) on the bridge's forwarding copy: Home is claimed at the first press, as upstream.
     claimAtStart: false,
+    // The launcher opening by itself when the TV is switched on (the TU7000 fork's --open-at-power-on); stock keeps upstream's showAtPowerOn.
+    powerOnWatch: false,
     // Self-update from Vetro's published bundles (main.js, updater.js).
     upstreamUpdates: true
 };
@@ -64,6 +66,10 @@ var TIZEN55 = {
     // claim with the running launcher (dock.js keepHomeClaim): a launcher started again (the TV ends it at power-off) must not leave the
     // first Home presses to Samsung's Home, and the standalone host's reader is not relied on to make the claim.
     claimAtStart: true,
+    // The launcher opens by itself when the TV is switched on, from standby or from cold (--open-at-power-on, the dock's PowerOnWatch). The
+    // launcher usually lives through a standby, so it watches for the power-on itself; a start the service makes for a power-on says so
+    // (--powered-on). A switch on the dashboard (openAtPowerOn, on by default) turns it off.
+    powerOnWatch: true,
     // This build is a fork: a bundle signed with Vetro's release key would put upstream's service, launcher and dashboard over the
     // TU7000 ones (this profile, the Home claim, the volume route). It carries no update key, so the dashboard's update check is off and
     // /update/apply refuses; it is updated with Apps2Samsung, like a first install.

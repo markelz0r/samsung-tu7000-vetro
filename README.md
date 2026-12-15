@@ -36,6 +36,8 @@ Verified on the target TV:
 
 - the root queue, and its return after a cold boot;
 - the Vetro package install, the root agent connection and the dashboard;
+- the Vetro launcher opening by itself when the TV is switched on from
+  standby (switch in the dashboard, on by default);
 - the Vetro launcher on the **Home** key, also after the TV wakes from standby,
   with **Info** as a second way to open it;
 - ordinary remote keys passed on to the TV, and the Remapper;
@@ -70,12 +72,13 @@ Rooting steps, safety gates and the rollback ladder: [`docs/TU7000-ROOTING.md`](
 | TV state helper for Tizen 5.5 | `app/native/t55/` | A build of `TvState` with the .NET runtime assemblies this TV lacks (MIT, notices in `app/native/t55/licenses/`). |
 | Info opens the launcher too | `app/service/volume-keys.js`, `app/service/main.js` | The input bridge holds Info (188) back and sends it to the launcher as `toggle`, a second key beside Home. |
 | Home claimed at launcher start and kept | `dock/src/Core/HomeClaim.cs`, `dock/src/Program.cs` (`--claim-at-start`, FIFO word `claim`), `app/service/dock.js` (`keepHomeClaim`) | The TV ends the launcher at power-off and the supervision starts a new one. A new launcher only claimed Home after a press it never heard, so after standby Home opened Samsung's Home. Now the claim is made at start and the service renews it after a wake, at most three tries. |
+| Open at power-on | `dock/src/Core/PowerOn.cs`, `dock/src/Program.cs` (`--open-at-power-on`, `--powered-on`), `app/service/dock.js` (`powerOnStart`, `setOpenAtPowerOn`), `app/service/dashboard.js` | The launcher opens by itself when the TV is switched on. It survives a standby, so it watches deviced's power state and a jump of the wall clock against the monotonic one (this kernel does not count the time asleep); a start the service makes after a boot or a wake opens it too. A dashboard switch turns it off. |
 | Settings outside the package's shared folder | `app/service/dock-runtime.js`, `app/service/state-move.js` | Installing the package again recreates `shared/` empty, which switched the launcher off and lost its settings. They now live in `/opt/usr/home/owner/share/vetro-*-tizen55.json`; an older file is carried over once. |
 | Vol keys straight to the launcher | `app/service/compat.js`, `app/service/volume-keys.js` | The service runs on Node.js 4.4, which has no `fs.constants`, so its direct write to the launcher's FIFO always failed, and every Vol step went through the root queue at about a second each. A launcher restart could also make the slow route stick for the whole run. Now `fs.constants` comes from the `constants` module, a missing FIFO is never remembered, and a refused open is retried after 2 s. |
 | No self-update from upstream | `app/service/dock-runtime.js` (`upstreamUpdates: false`), `app/service/main.js` | An upstream update bundle would replace this build's service, launcher and dashboard and drop all of the above. The TU7000 build has no update key, so the dashboard shows "updates are installed with Apps2Samsung" and the service refuses any bundle. |
 
-Details of every TU7000 behaviour (paths, keys, Home claim, volume route,
-updates): [`docs/TU7000-VETRO.md`](docs/TU7000-VETRO.md).
+Details of every TU7000 behaviour (paths, keys, Home claim, opening at
+power-on, volume route, updates): [`docs/TU7000-VETRO.md`](docs/TU7000-VETRO.md).
 
 ## Build and install
 
@@ -119,7 +122,7 @@ and what could only be checked offline, is in [`docs/REPRODUCIBILITY.md`](docs/R
 
 | Document | What it covers |
 | --- | --- |
-| [`docs/TU7000-VETRO.md`](docs/TU7000-VETRO.md) | The Tizen 5.5 profile, root integration, remote keys, Home claim, volume route and updates |
+| [`docs/TU7000-VETRO.md`](docs/TU7000-VETRO.md) | The Tizen 5.5 profile, root integration, remote keys, Home claim, opening at power-on, volume route and updates |
 | [`docs/TU7000-ROOTING.md`](docs/TU7000-ROOTING.md) | The root route for this firmware, its gates and the rollback ladder |
 | [`docs/TU7000-SIGNING.md`](docs/TU7000-SIGNING.md) | Certificate, signing and installing the package |
 | [`docs/TU7000-OFFSETS.md`](docs/TU7000-OFFSETS.md) | Exact values for this firmware build (research data, private) |

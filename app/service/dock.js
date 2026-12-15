@@ -328,7 +328,7 @@ Dock.prototype.readState = function () {
     try {
         var s = this.readStateFile();
         return {enabled: s && s.enabled === true, since: typeof s.since === 'number' ? s.since : null, fixTizenTube: s && s.fixTizenTube === true,
-            noMotion: s && s.noMotion === true, nameLabels: s && s.nameLabels === true, sourcesPage: !(s && s.sourcesPage === false), controlCenterHint: !(s && s.controlCenterHint === false), clock: s && CLOCKS.indexOf(s.clock) > 0 ? s.clock : 'off', volumePill: s && s.volumePill === true, volumeEdge: s && VOLUME_EDGES.indexOf(s.volumeEdge) >= 0 ? s.volumeEdge : 'left', numberPad: s && s.numberPad === true, taskManager: stateCards(s).indexOf('tasks') >= 0, cards: stateCards(s), closeIdleHome: s && typeof s.closeIdleHome === 'boolean' ? s.closeIdleHome : true, row: cleanRow(s && s.row), tiles: cleanTiles(s && s.tiles), looks: cleanLooks(s && s.looks), allAppsHidden: cleanKeys(s && s.allAppsHidden), autorunWas: s && s.autorunWas === 1 ? 1 : null,
+            noMotion: s && s.noMotion === true, nameLabels: s && s.nameLabels === true, sourcesPage: !(s && s.sourcesPage === false), controlCenterHint: !(s && s.controlCenterHint === false), openAtPowerOn: !(s && s.openAtPowerOn === false), clock: s && CLOCKS.indexOf(s.clock) > 0 ? s.clock : 'off', volumePill: s && s.volumePill === true, volumeEdge: s && VOLUME_EDGES.indexOf(s.volumeEdge) >= 0 ? s.volumeEdge : 'left', numberPad: s && s.numberPad === true, taskManager: stateCards(s).indexOf('tasks') >= 0, cards: stateCards(s), closeIdleHome: s && typeof s.closeIdleHome === 'boolean' ? s.closeIdleHome : true, row: cleanRow(s && s.row), tiles: cleanTiles(s && s.tiles), looks: cleanLooks(s && s.looks), allAppsHidden: cleanKeys(s && s.allAppsHidden), autorunWas: s && s.autorunWas === 1 ? 1 : null,
             customApp: s && typeof s.customApp === 'string' && APP_ID_RE.test(s.customApp) ? s.customApp : null,
             customSince: s && typeof s.customSince === 'number' ? s.customSince : null,
             customHomeDisabled: s && s.customHomeDisabled === true,
@@ -347,7 +347,7 @@ Dock.prototype.readState = function () {
             hideTvSource: s && s.hideTvSource === true,
             // The store pill of All apps: TV-Store when it is installed (the default), or Samsung's store.
             appStore: s && s.appStore === 'samsung' ? 'samsung' : 'tvstore'};
-    } catch (e) { return {enabled: false, since: null, fixTizenTube: false, noMotion: false, nameLabels: false, sourcesPage: true, controlCenterHint: true, clock: 'off', volumePill: false, volumeEdge: 'left', numberPad: false, taskManager: false, cards: [], closeIdleHome: true, shownCards: null, row: null, tiles: [], looks: {}, allAppsHidden: [], autorunWas: null, customApp: null, customSince: null, customHomeDisabled: false,
+    } catch (e) { return {enabled: false, since: null, fixTizenTube: false, noMotion: false, nameLabels: false, sourcesPage: true, controlCenterHint: true, openAtPowerOn: true, clock: 'off', volumePill: false, volumeEdge: 'left', numberPad: false, taskManager: false, cards: [], closeIdleHome: true, shownCards: null, row: null, tiles: [], looks: {}, allAppsHidden: [], autorunWas: null, customApp: null, customSince: null, customHomeDisabled: false,
         showHomeSources: true, useSourceImages: true, sourceImagesChosen: false, connectedSourcesOnly: false, hideTvSource: false, appStore: 'tvstore'}; }
 };
 
@@ -553,6 +553,7 @@ Dock.prototype.statusNow = function () {
         tiles: state.tiles, looks: state.looks, maxTiles: MAX_TILES, maxTileActions: MAX_TILE_ACTIONS, lastTilePress: this.lastTilePress || null, iconLibrary: this.iconLibrary,
         entries: this.entries(), inputs: this.inputEntries(), allApps: this.allAppEntries(), allAppsHidden: this.hiddenAppEntries(), lastShardLaunch: this.lastShardLaunch, bootTimeline: this.timeline,
         runningCheck: this.cheapBroken ? 'full' : 'cheap'};   // which check the supervision uses (see runningNow)
+    if (runtime.powerOnWatch) base.openAtPowerOn = state.openAtPowerOn;   // the TU7000 fork's switch; the dashboard shows it where it is given
     return this.probe().then(function (p) {
         var out = Object.assign(base, {running: p.running, pid: p.pid, samsungHome: p.samsungHome, log: p.log});
         if (runtime.claimAtStart) out.homeClaim = self.homeClaimStatus(p);
@@ -613,7 +614,7 @@ Dock.prototype.cardsShown = function () {
 // dock does not leave on SIGTERM. Restart=on-failure (#335) starts it again after 200 ms when it dies on a signal or exits non-zero, where the
 // 60 s supervisor would take up to a minute; a stop from Vetro (systemctl stop) is not a failure, so it stays down, and systemd's own limit
 // (5 starts in 10 s) ends a crash loop, which the supervisor then clears with reset-failed. If systemd-run is missing or refuses, the old detached start is used.
-Dock.prototype.startScript = function () {
+Dock.prototype.startScript = function (poweredOn) {
     // No .NET diagnostics IPC socket and thread, and no debugger thread, in the launcher (#278, #403): nothing attaches a debugger on a TV.
     // .NET Core 3.1 (Tizen 6.0 and 6.5) reads only COMPlus_EnableDiagnostics; .NET 6 and 8 (Tizen 9 and 10) read both spellings.
     var env = 'HOME=' + runtime.home + (runtime.name === 'tizen55' ? ' TMPDIR=' + runtime.home : '') + ' XDG_RUNTIME_DIR=/run WAYLAND_DISPLAY=wayland-0 TVLAUNCHER_ENGINE=egl TVLAUNCHER_DIR=' + RUN_DIR +
@@ -629,7 +630,9 @@ Dock.prototype.startScript = function () {
         ' --hidden --claim-home' + (runtime.claimAtStart ? ' --claim-at-start' : '') + (state.customApp ? ' --no-premap --no-warmup --home-launch ' + state.customApp : '') +
         // The launcher calls Vetro for a tile a plugin took over and to save the row: on the port this build answers on.
         (servicePort(this.port) ? ' --service-port ' + servicePort(this.port) : '') +
-        ' --home-code ' + HOME_CODE + ' --kill-on-home ' + HOME_KILL.join(',') + (state.noMotion && !state.customApp ? ' --no-motion' : '') + (state.clock !== 'off' && !state.customApp ? ' --clock ' + state.clock : '') + (state.nameLabels && !state.customApp ? ' --name-labels' : '') + (!state.sourcesPage && !state.customApp ? ' --no-sources' : '') + (!state.controlCenterHint && !state.customApp ? ' --no-cards-hint' : '') + ' --volume-edge ' + state.volumeEdge +
+        ' --home-code ' + HOME_CODE + ' --kill-on-home ' + HOME_KILL.join(',') + (state.noMotion && !state.customApp ? ' --no-motion' : '') + (state.clock !== 'off' && !state.customApp ? ' --clock ' + state.clock : '') + (state.nameLabels && !state.customApp ? ' --name-labels' : '') + (!state.sourcesPage && !state.customApp ? ' --no-sources' : '') + (!state.controlCenterHint && !state.customApp ? ' --no-cards-hint' : '') +
+        // The TU7000 fork: the launcher opens by itself when the TV is switched on, and a start made for a power-on says so (powerOnStart).
+        (runtime.powerOnWatch && state.openAtPowerOn && !state.customApp ? ' --open-at-power-on' + (poweredOn ? ' --powered-on' : '') : '') + ' --volume-edge ' + state.volumeEdge +
         // The Control center (Down from the apps row) is opt-in: without a card the dock looks and acts as before.
         (!state.customApp && this.cardsArg(state) ? ' --cards ' + this.cardsArg(state) : ' --no-tasks');
     return [
@@ -713,8 +716,9 @@ Dock.prototype.waitRunning = function () {
 };
 
 // `quick` is the start after a boot or a crash: it uses the list saved by the last start, so the
-// slow Home read does not sit in front of the dock, and the list is refreshed once the dock is up.
-Dock.prototype.launch = function (quick) {
+// slow Home read does not sit in front of the dock, and the list is refreshed once the dock is up. `poweredOn`: the start is made for a
+// power-on (powerOnStart), so a launcher that opens at power-on (--open-at-power-on) opens once the screen is on.
+Dock.prototype.launch = function (quick, poweredOn) {
     var self = this, custom = this.readState().customApp, saved = !custom && quick && this.hasSavedApps();
     this.changes++;
     return (custom ? this.writeCustomList(custom) : saved ? Promise.resolve() : this.writeCatalog()).then(function () {
@@ -722,7 +726,7 @@ Dock.prototype.launch = function (quick) {
         // out of time is not a failure either (the dock usually comes up from that same attempt): waitRunning() decides.
         self.mark('startIssued');
         var boot = self.uptime() < BOOT_WINDOW_S, t0 = self.now();
-        return self.execute(wrap(self.startScript()), boot ? BOOT_WAIT_MS : 10000).then(function (r) {
+        return self.execute(wrap(self.startScript(poweredOn)), boot ? BOOT_WAIT_MS : 10000).then(function (r) {
             self.mark('startCallMs', self.now() - t0);
             return r;
         });
@@ -1224,6 +1228,22 @@ Dock.prototype.setControlCenterHint = function (on) {
     catch (e) { return Promise.reject(e); }
     if (!state.enabled) return this.status();
     return this.refreshOr(function () { self.patchState({controlCenterHint: state.controlCenterHint}); });
+};
+
+// Open at power-on (the TU7000 fork, runtime.powerOnWatch): the launcher opens by itself when the TV is switched on, from standby or from
+// cold (the dock's --open-at-power-on). On by default. A start argument like Names under icons: a running dock is restarted, and a failed
+// restart puts the old choice back. The custom launcher mode never opens the dock, so there it is only saved.
+Dock.prototype.setOpenAtPowerOn = function (on) {
+    var self = this;
+    if (!runtime.powerOnWatch) return Promise.reject(new Error('Open at power-on is not available on this TV'));
+    if (typeof on !== 'boolean') return Promise.reject(new Error('Invalid value'));
+    if (this.busy) return Promise.reject(new Error('Another launcher change is in progress'));
+    var state = this.readState();
+    if (state.openAtPowerOn === on) return this.status();
+    try { this.patchState({openAtPowerOn: on}); }
+    catch (e) { return Promise.reject(e); }
+    if (!state.enabled || state.customApp) return this.status();
+    return this.refreshOr(function () { self.patchState({openAtPowerOn: state.openAtPowerOn}); });
 };
 
 Dock.prototype.setCloseIdleHome = function (on) {
@@ -1761,6 +1781,16 @@ Dock.prototype.closeHomeOnce = function (samsungHome) {
 // chosen nothing yet). Only the run of the service that came up with the TV, only in the first minutes, only in the Vetro launcher
 // mode, never on 2021 firmware (there the same setting only shows the last input, as before).
 var POWER_ON_WINDOW_S = 420;
+// The TU7000 fork (runtime.powerOnWatch): whether the supervision's start of a launcher that is not running is made for a power-on, so the
+// launcher opens once the screen is on (--powered-on). True in the boot window of the service run that came up with the TV, and within
+// POWER_ON_START_MS of a wake the supervision saw (the TV may end the launcher at power-off; the new one then starts after the wake).
+// A launcher that lives through the standby sees the power-on itself; a restart after a crash while the TV is on opens nothing.
+var POWER_ON_START_MS = 120000;
+Dock.prototype.powerOnStart = function () {
+    if (!runtime.powerOnWatch) return false;
+    if (this.serviceStart < BOOT_WINDOW_S && this.uptime() < BOOT_WINDOW_S) return true;
+    return this.wakeSeenAt !== null && this.now() - this.wakeSeenAt < POWER_ON_START_MS;
+};
 Dock.prototype.showAtPowerOn = function (state) {
     if (this.powerOnShown || !state || state.customApp || state.enabled !== true || this.serviceStart >= BOOT_WINDOW_S || this.uptime() > POWER_ON_WINDOW_S) return Promise.resolve();
     this.powerOnShown = true;
@@ -1819,7 +1849,7 @@ Dock.prototype.supervise = function (agentConnected) {
             return self.launch(false).then(function () { self.failures = 0; self.superviseFailed = false; self.lastError = null; self.up(); return 'started'; });
         }
         if (p.running) { self.failures = 0; if (self.superviseFailed) { self.superviseFailed = false; self.lastError = null; } self.up(); return self.keepHomeClaim(p).then(function () { return self.closeHomeOnce(p.samsungHome); }).then(function () { return self.maintainIdleHome(state); }).then(function () { return self.showAtPowerOn(state); }).then(function () { return self.refreshCatalogLater(); }).then(function () { return 'running'; }); }
-        return self.launch(true).then(function () { self.failures = 0; self.superviseFailed = false; self.lastError = null; self.up(); return self.refreshCatalogLater(); }).then(function () { return 'started'; });
+        return self.launch(true, self.powerOnStart()).then(function () { self.failures = 0; self.superviseFailed = false; self.lastError = null; self.up(); return self.refreshCatalogLater(); }).then(function () { return 'started'; });
     }).then(function (result) {
         return custom ? self.checkCustomApp(state.customApp).then(function (gone) { return gone || result; }) : result;
     }).catch(function (e) {

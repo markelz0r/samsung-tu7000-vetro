@@ -71,6 +71,7 @@ namespace Launcher.Tests
             UsbSourcesTests.Run();
             ProcFileTests.Run();
             HomeClaimTests.Run();
+            PowerOnTests.Run();
             T.Run("catalog parses well-formed lines", () =>
             {
                 var r = Catalog.Parse("# comment\nnetflix\tNetflix\torg.tizen.netflix-app\n\ntvplus\tTV Plus\tcom.x.y\torg.tizen.tv-viewer\n");
