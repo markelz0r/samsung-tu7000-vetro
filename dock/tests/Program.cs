@@ -72,6 +72,7 @@ namespace Launcher.Tests
             ProcFileTests.Run();
             HomeClaimTests.Run();
             PowerOnTests.Run();
+            SoundsTests.Run();
             T.Run("catalog parses well-formed lines", () =>
             {
                 var r = Catalog.Parse("# comment\nnetflix\tNetflix\torg.tizen.netflix-app\n\ntvplus\tTV Plus\tcom.x.y\torg.tizen.tv-viewer\n");
@@ -1800,7 +1801,7 @@ namespace Launcher.Tests
                 };
                 string tapBody = body("private static void TaskOkUp()"), holdBody = body("private static byte OnTaskOkHold(IntPtr data)"),
                     targetBody = body("private static RunningApp OkTarget()");
-                T.True(tapBody.Contains("RunningApp app = OkTarget();") && tapBody.Contains("if (app != null) OpenTaskApp(app);"), "a tap opens only the OK target");
+                T.True(tapBody.Contains("RunningApp app = OkTarget();") && tapBody.Contains("if (app != null) { Cue(SoundCue.Select); OpenTaskApp(app); }"), "a tap opens only the OK target");
                 T.True(holdBody.Contains("CloseTaskApp(OkTarget());") && !holdBody.Contains("CloseTaskApp(_taskOkApp)"), "a hold closes only the OK target");
                 T.True(targetBody.Contains("FocusedCard != CardKind.Tasks") && targetBody.Contains("Tasks.OkTarget(_taskOkApp, _taskPanel.AppAt(_tasksCtl.Selected))"),
                     "the target is the selected row of the focused, open Task manager");

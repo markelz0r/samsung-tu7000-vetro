@@ -28,6 +28,8 @@ var STOCK = {
     claimAtStart: false,
     // The launcher opening by itself when the TV is switched on (the TU7000 fork's --open-at-power-on); stock keeps upstream's showAtPowerOn.
     powerOnWatch: false,
+    // Samsung's interface sounds in the launcher (the TU7000 fork's --nav-sounds and --open-sounds).
+    uiSounds: false,
     // Self-update from Vetro's published bundles (main.js, updater.js).
     upstreamUpdates: true
 };
@@ -70,6 +72,10 @@ var TIZEN55 = {
     // launcher usually lives through a standby, so it watches for the power-on itself; a start the service makes for a power-on says so
     // (--powered-on). A switch on the dashboard (openAtPowerOn, on by default) turns it off.
     powerOnWatch: true,
+    // The launcher plays Samsung's own interface sounds from the firmware (/usr/share/feedback/sound/operation) through its keysound
+    // call, as Samsung Home does with Sound Feedback on: --nav-sounds for moving, choosing and going back (navigationSounds, on by
+    // default), --open-sounds for Home opening and closing it (openCloseSounds, off by default). Two switches on the dashboard.
+    uiSounds: true,
     // This build is a fork: a bundle signed with Vetro's release key would put upstream's service, launcher and dashboard over the
     // TU7000 ones (this profile, the Home claim, the volume route). It carries no update key, so the dashboard's update check is off and
     // /update/apply refuses; it is updated with Apps2Samsung, like a first install.

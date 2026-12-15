@@ -1172,7 +1172,11 @@ namespace Launcher
         {
             CardKind card = FocusedCard;
             TaskController ctl = FocusedCtl;
-            switch (ctl.Key(key))
+            TaskAction action = ctl.Key(key);
+            int next = action == TaskAction.Left || action == TaskAction.Right ? ControlCenter.Move(_cardFocus, _cards.Length, key == "Left" ? -1 : 1) : _cardFocus;
+            // Home's echo below is not a press: it closes nothing and plays nothing.
+            if (!(action == TaskAction.Hide && key == "XF86Home")) Cue(UiSounds.ForCard(action, key, next != _cardFocus));
+            switch (action)
             {
                 case TaskAction.Moved:
                     if (card == CardKind.Tasks) _taskUserMoved = true;
@@ -1181,7 +1185,6 @@ namespace Launcher
                     break;
                 case TaskAction.Left:
                 case TaskAction.Right:
-                    int next = ControlCenter.Move(_cardFocus, _cards.Length, key == "Left" ? -1 : 1);
                     if (next != _cardFocus)
                     {
                         if (card == CardKind.Tasks) CancelTaskOk();
@@ -1212,6 +1215,7 @@ namespace Launcher
                         double now = Efl.ecore_time_get();
                         if (now - _lastRawHome < HomeEchoSeconds) break;   // the evas copy of a press the input reader already handled
                         _lastHome = now;
+                        Cue(SoundCue.Close);
                         HideDock();
                         ArmGuard();
                         break;
@@ -1243,7 +1247,7 @@ namespace Launcher
             if (_taskOkTimer != IntPtr.Zero) { Efl.ecore_timer_del(_taskOkTimer); _taskOkTimer = IntPtr.Zero; }
             RunningApp app = OkTarget();
             _taskOkApp = null;
-            if (app != null) OpenTaskApp(app);
+            if (app != null) { Cue(SoundCue.Select); OpenTaskApp(app); }
         }
 
         /// <summary>
@@ -1294,6 +1298,7 @@ namespace Launcher
         {
             if (app != null && !app.Closing)
             {
+                Cue(SoundCue.Back);   // OK held on the Task manager: the app goes away
                 _taskPanel.MarkClosing(app);
                 _taskSource.Close(app.AppId);
                 ApplyCards();
@@ -1537,7 +1542,7 @@ namespace Launcher
             // The focus moved while OK was down: the tile it was pressed on is not the one in front of the user any more.
             if (_tasksOn || _ctl != _rowOkPage || !_ctl.IsActive || _moveIndex >= 0 || _ctl.FocusTarget != _rowOkIndex) return;
             AppEntry[] list = PageEntries(_ctl);
-            if (_rowOkIndex >= 0 && _rowOkIndex < list.Length) Activate(list[_rowOkIndex]);
+            if (_rowOkIndex >= 0 && _rowOkIndex < list.Length) { Cue(SoundCue.Select); Activate(list[_rowOkIndex]); }
         }
 
         private static byte OnRowOkHold(IntPtr data)
@@ -1566,6 +1571,7 @@ namespace Launcher
         {
             if (!RowEdit.IsApp(_apps, index)) return;   // the pills stay where they are
             if (!RowEdit.CanEdit(_apps)) { Log("row: this list has no row keys (an older Vetro wrote it), so it cannot be edited"); return; }
+            Cue(SoundCue.Select);
             _moveIndex = index;
             _moveBefore = (AppEntry[])_apps.Clone();
             _appsDock.MovingIndex = index;
@@ -1585,6 +1591,7 @@ namespace Launcher
                 case "Right":
                     int to = RowEdit.Target(_apps, _moveIndex, key == "Left" ? -1 : 1);
                     if (to == _moveIndex) return;
+                    Cue(SoundCue.Move);
                     _appsDock.Swap(_moveIndex, to);   // the dock's items are this same array
                     _moveIndex = to;
                     _appsDock.MovingIndex = to;
@@ -1594,6 +1601,7 @@ namespace Launcher
                 case "Down":
                     AppEntry[] fewer = RowEdit.Remove(_apps, _moveIndex);
                     if (fewer == _apps) return;       // the last app stays
+                    Cue(SoundCue.Back);
                     Log("row: took out " + _apps[_moveIndex].RowKey);
                     int at = Math.Min(_moveIndex, RowEdit.AppsEnd(fewer) - 1);
                     FinishMove(false);
@@ -1603,10 +1611,12 @@ namespace Launcher
                 case "Return":
                 case "KP_Enter":
                 case "Select":
+                    Cue(SoundCue.Select);
                     FinishMove(true);
                     return;
                 case "Escape":
                 case "XF86Back":
+                    Cue(SoundCue.Back);
                     AppEntry[] before = _moveBefore;
                     int back = Array.IndexOf(before, _apps[_moveIndex]);
                     // The tile got where it is by swaps with its neighbours: the same swaps the other way put the row back
@@ -1624,6 +1634,7 @@ namespace Launcher
                     return;
                 case "XF86Home":
                 case "XF86Exit":
+                    if (key == "XF86Exit") Cue(SoundCue.Back);   // Home plays its own where the press is handled (HomePress)
                     HideDock();   // keeps the tile where it is now
                     return;
             }
@@ -1660,6 +1671,7 @@ namespace Launcher
             bool added;
             AppEntry[] next = RowEdit.Toggle(_apps, e, out added);
             if (next == _apps) return;   // a pill, no row key, the last app, or the row is full
+            Cue(SoundCue.Select);
             Log("row: " + (added ? "added " : "took out ") + e.RowKey + (sources ? " from Sources" : " from All apps"));
             RebuildPages(next, 0);
             // A hint left on the other page by a hold a moment ago goes back to its own words now.
@@ -2016,7 +2028,10 @@ namespace Launcher
                 // OK on the apps row, All apps and Sources acts when it comes up: holding it moves a tile or adds it to the row instead.
                 if (IsOkKey(key) && HoldsOk(_ctl) && _ctl.IsActive) { RowOkDown(); return; }
                 int index;
-                switch (_ctl.Key(key, out index))
+                KeyAction action = _ctl.Key(key, out index);
+                // Home's echo below is not a press: it closes nothing and plays nothing.
+                if (!(action == KeyAction.Hide && key == "XF86Home")) Cue(UiSounds.ForPage(action, key));
+                switch (action)
                 {
                     case KeyAction.Moved:
                         _perfWhy = "move";
@@ -2041,6 +2056,7 @@ namespace Launcher
                             double now = Efl.ecore_time_get();
                             if (now - _lastRawHome < HomeEchoSeconds) { Log("home echo ignored " + ((now - _lastRawHome) * 1000).ToString("0") + " ms after the press"); break; }
                             _lastHome = now;
+                            Cue(SoundCue.Close);
                             HideDock();
                             // Home reached the dock through evas and not through evdev: the evdev path, which arms the guard,
                             // will count this press as already handled (_lastHome), so it is armed here.
@@ -2127,7 +2143,7 @@ namespace Launcher
                         bool fromDock = _padFromDock;
                         _padFromDock = false;
                         if (fromDock && !sent) ResumeTuner("osd 123 closed after the dock");
-                    });
+                    }) { Pressed = delegate (PadResult r, string k) { Cue(UiSounds.ForPad(r, k)); } };
             bool opening = !_pad.IsShown;
             if (opening) _padFromDock = _dockMapped;
             if (_perf && opening)
@@ -2594,7 +2610,8 @@ namespace Launcher
                 ArmGuard();
                 return;
             }
-            if (DockActive) HideDock(); else { ProbeBegin("home"); ShowDock(); }
+            if (DockActive) { Cue(SoundCue.Close); HideDock(); }
+            else { ProbeBegin("home"); Cue(SoundCue.Open); ShowDock(); }
             ArmGuard();
             ProbeHandlerDone();
         }
@@ -2755,6 +2772,27 @@ namespace Launcher
             }
             catch (Exception ex) { Log("power: " + ex.GetType().Name + " " + ex.Message); }
             return 1;   // keep the timer
+        }
+
+        // Samsung's interface sounds (the TU7000 fork's --nav-sounds and --open-sounds): see UiSounds. Off unless the service asks for them.
+        private static UiSounds _sounds = new UiSounds(false, false);
+        private static int _soundFailures;
+
+        /// <summary>Plays the sound of what a key just did, when its switch is on. The call only writes a record to PulseAudio's pipe.</summary>
+        private static void Cue(SoundCue cue)
+        {
+            if (cue == SoundCue.None || !_sounds.Any) return;
+            try
+            {
+                double now = Efl.ecore_time_get();
+                string path = _sounds.Next(cue, now);
+                if (path == null) return;
+                int rc = KeySound.Play(path, UiSounds.VolumeConfig);
+                if (_sounds.Played(now, Efl.ecore_time_get()))
+                    Log("sound: " + Path.GetFileName(path) + " took " + ((Efl.ecore_time_get() - now) * 1000).ToString("0") + " ms; the sounds pause for " + UiSounds.PauseSeconds.ToString("0") + " s");
+                if (rc != 0 && _soundFailures++ < 5) Log("sound: " + Path.GetFileName(path) + " rc=" + rc + (rc == -1 ? " (no libmmfkeysound)" : ""));
+            }
+            catch (Exception ex) { if (_soundFailures++ < 5) Log("sound: " + ex.GetType().Name + " " + ex.Message); }
         }
 
         // The key events of ecore_input, for the claimed Home while the window is hidden (evas drops a key for a window that is not shown).
@@ -3295,6 +3333,11 @@ namespace Launcher
                 Efl.evas_object_event_callback_add(_win, Efl.EvasCallbackKeyDown, KeyCb, IntPtr.Zero);
                 Efl.evas_object_event_callback_add(_win, Efl.EvasCallbackKeyUp, KeyUpCb, IntPtr.Zero);
                 SetupFifo();
+                if (_homeLaunch == null)
+                {
+                    _sounds = new UiSounds(Flag(args, "--nav-sounds"), Flag(args, "--open-sounds"));
+                    if (_sounds.Any) Log("sounds: " + _sounds.Describe());
+                }
 
                 string fpsArg = Arg(args, "--vblank-fps");
                 int fps;

@@ -36,6 +36,7 @@ Root setup is documented in [`TU7000-ROOTING.md`](TU7000-ROOTING.md).
 | Info token | `188`, held back by the bridge |
 | Home claim at start | `--claim-at-start`, kept by the service |
 | Open at power-on | `--open-at-power-on` (dashboard switch, on by default); `--powered-on` for a start made for a power-on |
+| Launcher sounds | `--nav-sounds` (dashboard switch, on by default), `--open-sounds` (dashboard switch, off by default) |
 
 The launcher DLL is run by absolute path from the installed WGT. The service
 does not require `/usr/bin/dotnet`.
@@ -165,6 +166,59 @@ The switch is saved in the Settings file when the launcher has it, and
 skipped, with the reason, when such a file is loaded on a Vetro without it.
 The stock profile is unchanged: it keeps upstream's `showAtPowerOn` for 2022
 and later firmware, and has no switch.
+
+## Launcher sounds
+
+The launcher plays Samsung's own interface sounds, the ones Samsung Home plays
+while the TV's Sound Feedback is on. Two switches in the dashboard under
+Vetro UI → Launcher → Home and sources → Vetro launcher:
+
+- **Navigation sounds** (`--nav-sounds`, on by default): a move for a focus
+  that moved (the row, the Sources page, the Control center and its cards, a
+  tile being carried, the number pad), a select for an OK that does something
+  (an app, a page, a row of a card, a hold that moves or adds a tile, the
+  pad's Done), a back for Back and Exit, and the keyboard's click for a digit
+  typed or erased on the number pad. A key that changes nothing (Left on the
+  first tile) is silent, as on this TV's Samsung Home: its "no key" sound is
+  not in the firmware.
+- **Open and close sounds** (`--open-sounds`, off by default): Samsung Home's
+  longer sweeps (1.3 s and 1 s) when Home opens and closes the launcher.
+
+A dock that opens or closes by itself (at power-on, when idle, for an app it
+launched) is silent. Both are start arguments, so a change restarts the
+launcher; the custom launcher mode draws no dock and plays nothing.
+
+The sounds are the firmware's, in `/usr/share/feedback/sound/operation`
+(48 kHz stereo WAV), under the names libfeedback's `sound.conf` gives its
+patterns: `move.wav`, `select.wav`, `back.wav`, `ime_select.wav`,
+`ime_backspace.wav`, `home_open.wav`, `home_close.wav`. None of them is in the
+package or in this repository.
+
+They are played the way Samsung's libfeedback plays them on this TV (read from
+its code on 2026-12-15): `mm_sound_play_keysound` in `libmmfkeysound.so.0`,
+which writes one 1152-byte record (the file, the role `system`, the default
+gain) to PulseAudio's keytone pipe, `/tmp/keytone`. PulseAudio mixes the sound
+in at the TV's level for system sounds. libfeedback plays nothing while Sound
+Feedback (`db/menu/system/general/sound_feedback`) is off; the launcher makes
+the call itself, so its own switches decide. A call that takes longer than
+0.25 s (the library retries a full pipe for up to a second) pauses the sounds
+for a minute; a firmware without the library plays nothing. The mapping is
+`dock/src/Core/UiSounds.cs`, the call `dock/src/Native/KeySound.cs`.
+
+The launcher log says which are on at start (`sounds: navigation sounds on,
+open and close sounds off`) and logs a failed call (`sound: move.wav rc=…`, at
+most five).
+
+Tried on the TV on 2026-12-15: the sounds heard at Samsung's level with no
+delay to the key on the row and the Sources page, opening an app, Back, and
+Home opening and closing the launcher; both switches turned off and on from
+the dashboard, each restarting the launcher with its argument. The Control
+center and the number pad were off on that TV: their sounds are covered by
+the tests only.
+
+The switches are saved in the Settings file when the launcher has them, and
+skipped, with the reason, when such a file is loaded on a Vetro without them.
+The stock profile has no sounds and no switches.
 
 ## Volume response
 

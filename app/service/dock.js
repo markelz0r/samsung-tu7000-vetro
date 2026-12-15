@@ -328,7 +328,7 @@ Dock.prototype.readState = function () {
     try {
         var s = this.readStateFile();
         return {enabled: s && s.enabled === true, since: typeof s.since === 'number' ? s.since : null, fixTizenTube: s && s.fixTizenTube === true,
-            noMotion: s && s.noMotion === true, nameLabels: s && s.nameLabels === true, sourcesPage: !(s && s.sourcesPage === false), controlCenterHint: !(s && s.controlCenterHint === false), openAtPowerOn: !(s && s.openAtPowerOn === false), clock: s && CLOCKS.indexOf(s.clock) > 0 ? s.clock : 'off', volumePill: s && s.volumePill === true, volumeEdge: s && VOLUME_EDGES.indexOf(s.volumeEdge) >= 0 ? s.volumeEdge : 'left', numberPad: s && s.numberPad === true, taskManager: stateCards(s).indexOf('tasks') >= 0, cards: stateCards(s), closeIdleHome: s && typeof s.closeIdleHome === 'boolean' ? s.closeIdleHome : true, row: cleanRow(s && s.row), tiles: cleanTiles(s && s.tiles), looks: cleanLooks(s && s.looks), allAppsHidden: cleanKeys(s && s.allAppsHidden), autorunWas: s && s.autorunWas === 1 ? 1 : null,
+            noMotion: s && s.noMotion === true, nameLabels: s && s.nameLabels === true, sourcesPage: !(s && s.sourcesPage === false), controlCenterHint: !(s && s.controlCenterHint === false), openAtPowerOn: !(s && s.openAtPowerOn === false), navigationSounds: !(s && s.navigationSounds === false), openCloseSounds: s && s.openCloseSounds === true, clock: s && CLOCKS.indexOf(s.clock) > 0 ? s.clock : 'off', volumePill: s && s.volumePill === true, volumeEdge: s && VOLUME_EDGES.indexOf(s.volumeEdge) >= 0 ? s.volumeEdge : 'left', numberPad: s && s.numberPad === true, taskManager: stateCards(s).indexOf('tasks') >= 0, cards: stateCards(s), closeIdleHome: s && typeof s.closeIdleHome === 'boolean' ? s.closeIdleHome : true, row: cleanRow(s && s.row), tiles: cleanTiles(s && s.tiles), looks: cleanLooks(s && s.looks), allAppsHidden: cleanKeys(s && s.allAppsHidden), autorunWas: s && s.autorunWas === 1 ? 1 : null,
             customApp: s && typeof s.customApp === 'string' && APP_ID_RE.test(s.customApp) ? s.customApp : null,
             customSince: s && typeof s.customSince === 'number' ? s.customSince : null,
             customHomeDisabled: s && s.customHomeDisabled === true,
@@ -347,7 +347,7 @@ Dock.prototype.readState = function () {
             hideTvSource: s && s.hideTvSource === true,
             // The store pill of All apps: TV-Store when it is installed (the default), or Samsung's store.
             appStore: s && s.appStore === 'samsung' ? 'samsung' : 'tvstore'};
-    } catch (e) { return {enabled: false, since: null, fixTizenTube: false, noMotion: false, nameLabels: false, sourcesPage: true, controlCenterHint: true, openAtPowerOn: true, clock: 'off', volumePill: false, volumeEdge: 'left', numberPad: false, taskManager: false, cards: [], closeIdleHome: true, shownCards: null, row: null, tiles: [], looks: {}, allAppsHidden: [], autorunWas: null, customApp: null, customSince: null, customHomeDisabled: false,
+    } catch (e) { return {enabled: false, since: null, fixTizenTube: false, noMotion: false, nameLabels: false, sourcesPage: true, controlCenterHint: true, openAtPowerOn: true, navigationSounds: true, openCloseSounds: false, clock: 'off', volumePill: false, volumeEdge: 'left', numberPad: false, taskManager: false, cards: [], closeIdleHome: true, shownCards: null, row: null, tiles: [], looks: {}, allAppsHidden: [], autorunWas: null, customApp: null, customSince: null, customHomeDisabled: false,
         showHomeSources: true, useSourceImages: true, sourceImagesChosen: false, connectedSourcesOnly: false, hideTvSource: false, appStore: 'tvstore'}; }
 };
 
@@ -554,6 +554,7 @@ Dock.prototype.statusNow = function () {
         entries: this.entries(), inputs: this.inputEntries(), allApps: this.allAppEntries(), allAppsHidden: this.hiddenAppEntries(), lastShardLaunch: this.lastShardLaunch, bootTimeline: this.timeline,
         runningCheck: this.cheapBroken ? 'full' : 'cheap'};   // which check the supervision uses (see runningNow)
     if (runtime.powerOnWatch) base.openAtPowerOn = state.openAtPowerOn;   // the TU7000 fork's switch; the dashboard shows it where it is given
+    if (runtime.uiSounds) { base.navigationSounds = state.navigationSounds; base.openCloseSounds = state.openCloseSounds; }   // and its sounds
     return this.probe().then(function (p) {
         var out = Object.assign(base, {running: p.running, pid: p.pid, samsungHome: p.samsungHome, log: p.log});
         if (runtime.claimAtStart) out.homeClaim = self.homeClaimStatus(p);
@@ -632,7 +633,9 @@ Dock.prototype.startScript = function (poweredOn) {
         (servicePort(this.port) ? ' --service-port ' + servicePort(this.port) : '') +
         ' --home-code ' + HOME_CODE + ' --kill-on-home ' + HOME_KILL.join(',') + (state.noMotion && !state.customApp ? ' --no-motion' : '') + (state.clock !== 'off' && !state.customApp ? ' --clock ' + state.clock : '') + (state.nameLabels && !state.customApp ? ' --name-labels' : '') + (!state.sourcesPage && !state.customApp ? ' --no-sources' : '') + (!state.controlCenterHint && !state.customApp ? ' --no-cards-hint' : '') +
         // The TU7000 fork: the launcher opens by itself when the TV is switched on, and a start made for a power-on says so (powerOnStart).
-        (runtime.powerOnWatch && state.openAtPowerOn && !state.customApp ? ' --open-at-power-on' + (poweredOn ? ' --powered-on' : '') : '') + ' --volume-edge ' + state.volumeEdge +
+        (runtime.powerOnWatch && state.openAtPowerOn && !state.customApp ? ' --open-at-power-on' + (poweredOn ? ' --powered-on' : '') : '') +
+        // The TU7000 fork: Samsung's interface sounds as the dock is used, and when Home opens and closes it.
+        (runtime.uiSounds && !state.customApp ? (state.navigationSounds ? ' --nav-sounds' : '') + (state.openCloseSounds ? ' --open-sounds' : '') : '') + ' --volume-edge ' + state.volumeEdge +
         // The Control center (Down from the apps row) is opt-in: without a card the dock looks and acts as before.
         (!state.customApp && this.cardsArg(state) ? ' --cards ' + this.cardsArg(state) : ' --no-tasks');
     return [
@@ -1245,6 +1248,28 @@ Dock.prototype.setOpenAtPowerOn = function (on) {
     if (!state.enabled || state.customApp) return this.status();
     return this.refreshOr(function () { self.patchState({openAtPowerOn: state.openAtPowerOn}); });
 };
+
+// The launcher's sounds (the TU7000 fork, runtime.uiSounds): Samsung's own interface sounds from the firmware. navigationSounds (on by
+// default) for moving, choosing and going back, --nav-sounds; openCloseSounds (off by default) for Home opening and closing the dock,
+// --open-sounds. Start arguments, as Open at power-on: a running dock is restarted, a failed restart puts the old choice back, and the
+// custom launcher mode, which draws no dock, only saves them.
+Dock.prototype.setSounds = function (which, on) {
+    var self = this;
+    if (!runtime.uiSounds) return Promise.reject(new Error('The launcher has no sounds on this TV'));
+    if (which !== 'navigationSounds' && which !== 'openCloseSounds') return Promise.reject(new Error('Unknown sounds'));
+    if (typeof on !== 'boolean') return Promise.reject(new Error('Invalid value'));
+    if (this.busy) return Promise.reject(new Error('Another launcher change is in progress'));
+    var state = this.readState(), patch = {}, undo = {};
+    if (state[which] === on) return this.status();
+    patch[which] = on;
+    undo[which] = state[which];
+    try { this.patchState(patch); }
+    catch (e) { return Promise.reject(e); }
+    if (!state.enabled || state.customApp) return this.status();
+    return this.refreshOr(function () { self.patchState(undo); });
+};
+Dock.prototype.setNavigationSounds = function (on) { return this.setSounds('navigationSounds', on); };
+Dock.prototype.setOpenCloseSounds = function (on) { return this.setSounds('openCloseSounds', on); };
 
 Dock.prototype.setCloseIdleHome = function (on) {
     if (typeof on !== 'boolean') return Promise.reject(new Error('Invalid value'));

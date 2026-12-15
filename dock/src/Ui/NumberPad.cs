@@ -60,6 +60,9 @@ namespace Launcher.Ui
 
         private readonly Action<bool> _closed;
 
+        /// <summary>Told what each key did on the pad (the launcher's sounds, UiSounds.ForPad), before the pad acts on it.</summary>
+        public Action<PadResult, string> Pressed;
+
         /// <param name="closed">Called once the window is gone, with true when Done or a function key sent something.</param>
         public NumberPad(string assets, Action<string> log, int screenW, int screenH, Action<PadResult, string> send, Action<bool> closed = null)
         {
@@ -453,6 +456,7 @@ namespace Launcher.Ui
             if (!IsShown) return;
             ArmIdle();
             PadResult r = _model.Key(key);
+            if (Pressed != null) Pressed(r, key);
             switch (r)
             {
                 case PadResult.Close:

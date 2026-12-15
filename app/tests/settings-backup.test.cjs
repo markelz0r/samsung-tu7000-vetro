@@ -68,6 +68,21 @@ assert.equal(same.steps.length, 0); assert.equal(same.blocked.length + same.skip
     assert.ok(onStock.skipped.some(s => s.label === 'Open at power-on off' && /does not open by itself/.test(s.reason)), 'and the plan says why');
 }
 
+// The TU7000 fork's launcher sounds, the same way: saved where the status has them, set again on such a TV, skipped elsewhere.
+{
+    const withSounds = (nav, open) => Object.assign({}, src, {dock: Object.assign({}, dock, {navigationSounds: nav, openCloseSounds: open})});
+    const tu = b.build(withSounds(false, true));
+    assert.equal(tu.sections.launcher.navigationSounds, false, 'navigation sounds saved where the status has them');
+    assert.equal(tu.sections.launcher.openCloseSounds, true, 'open and close sounds too');
+    assert.ok(!('navigationSounds' in file.sections.launcher) && !('openCloseSounds' in file.sections.launcher), 'not saved where they are not');
+    const soundSteps = p => p.steps.filter(s => /Sounds$/.test((s.body || {}).action)).map(s => s.body);
+    assert.deepEqual(soundSteps(b.plan(b.parse(JSON.stringify(tu)), curOf(withSounds(true, false)))), [{action: 'navigationSounds', on: false}, {action: 'openCloseSounds', on: true}], 'set again on a TU7000');
+    assert.deepEqual(soundSteps(b.plan(b.parse(JSON.stringify(tu)), curOf(withSounds(false, true)))), [], 'nothing to do when they match');
+    const onStock = b.plan(b.parse(JSON.stringify(tu)), curOf(src));
+    assert.deepEqual(soundSteps(onStock), [], 'never sent to a launcher without sounds');
+    assert.ok(onStock.skipped.some(s => s.label === 'Navigation sounds off' && /plays no sounds/.test(s.reason)), 'and the plan says why');
+}
+
 // 4. A fresh TV (defaults, Shard not installed yet), with root
 const fresh = {appVersion: '0.7.1', root: true, dock: {enabled: false, closeIdleHome: true, volumeEdge: 'left', appStore: 'tvstore', cards: []}, tuner: {enabled: false}, rules: [],
     wins: {}, multiscreen: true, keyGuides: false, perf: {on: true, keepOpen: []}, keepRemoved: true, quickOff: [], dns: {enabled: false, domains: []},

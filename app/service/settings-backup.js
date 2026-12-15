@@ -12,8 +12,9 @@
 var FORMAT = 'vetro-settings', SCHEMA = 1, MAX_BYTES = 256 * 1024;
 var WIN_IDS = ['firmware', 'quickboot', 'multiscreen', 'ambient', 'telemetry', 'airplay', 'remotesupport', 'delivery', 'wifipresence'];
 // Launcher switches, in the order they are applied (before the launcher itself is switched on, which then starts with them).
-// openAtPowerOn is the TU7000 fork's: saved only where the launcher has it, and skipped when loaded on a TV whose Vetro does not.
-var DOCK_SWITCHES = ['fixTizenTube', 'closeIdleHome', 'volumePill', 'numberPad', 'noMotion', 'openAtPowerOn', 'nameLabels', 'sourcesPage', 'controlCenterHint', 'useSourceImages', 'connectedSourcesOnly', 'hideTvSource'];
+// openAtPowerOn, navigationSounds and openCloseSounds are the TU7000 fork's: saved only where the launcher has them, and skipped when
+// loaded on a TV whose Vetro does not.
+var DOCK_SWITCHES = ['fixTizenTube', 'closeIdleHome', 'volumePill', 'numberPad', 'noMotion', 'openAtPowerOn', 'navigationSounds', 'openCloseSounds', 'nameLabels', 'sourcesPage', 'controlCenterHint', 'useSourceImages', 'connectedSourcesOnly', 'hideTvSource'];
 var DOCK_ROOT = {useSourceImages: true, connectedSourcesOnly: true, hideTvSource: true};     // these read the TV's sources even with the launcher off
 var EDGES = ['left', 'right', 'top', 'bottom', 'hidden'], STORES = ['tvstore', 'samsung'], CLOCKS = ['off', '12', '24'];
 var ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/, CARD_RE = /^(?:tasks|audio|picture|sleep|shard:[A-Za-z0-9._-]{1,64})$/;
@@ -24,7 +25,7 @@ var WIN_LABELS = {firmware: 'Block firmware and software updates', quickboot: 'Q
     telemetry: 'Stop viewing-data collection', airplay: 'Disable AirPlay', remotesupport: 'Disable Samsung remote support', delivery: 'Disable background app delivery',
     wifipresence: 'Disable Wi-Fi presence'};
 var DOCK_LABELS = {fixTizenTube: 'Fix TizenTube', closeIdleHome: 'Close idle Samsung Home', volumePill: 'Volume bar', numberPad: 'Number pad',
-    noMotion: 'Reduce motion', openAtPowerOn: 'Open at power-on', nameLabels: 'Name of the selected tile', sourcesPage: 'Sources page', controlCenterHint: '“Control center” under the bar', useSourceImages: 'Samsung’s pictures for HDMI tiles', connectedSourcesOnly: 'Only connected inputs', hideTvSource: 'Hide TV'};
+    noMotion: 'Reduce motion', openAtPowerOn: 'Open at power-on', navigationSounds: 'Navigation sounds', openCloseSounds: 'Open and close sounds', nameLabels: 'Name of the selected tile', sourcesPage: 'Sources page', controlCenterHint: '“Control center” under the bar', useSourceImages: 'Samsung’s pictures for HDMI tiles', connectedSourcesOnly: 'Only connected inputs', hideTvSource: 'Hide TV'};
 var MQTT_FIELDS = ['enabled', 'host', 'port', 'tls', 'ca', 'username', 'topicPrefix', 'deviceName', 'keyEvents'];
 // Groups loading never switches off: Samsung Home has its own warning (the TV may not start without it).
 var QUICK_NEVER = ['samsung-home'];
@@ -50,6 +51,7 @@ function build(src) {
         cards: ids(d.cards, CARD_RE, 4)};
     else notRead.launcher = 'unreadable';
     if (d && typeof d.openAtPowerOn === 'boolean') s.launcher.openAtPowerOn = d.openAtPowerOn;
+    ['navigationSounds', 'openCloseSounds'].forEach(function (k) { if (d && typeof d[k] === 'boolean') s.launcher[k] = d[k]; });
     if (src.tuner) s.tuner = {enabled: bool(src.tuner.enabled)}; else notRead.tuner = 'unreadable';
     if (Array.isArray(src.rules)) s.remapper = {rules: src.rules}; else notRead.remapper = 'unreadable';
     if (src.wins) {
@@ -163,7 +165,8 @@ function plan(want, cur) {
         DOCK_SWITCHES.forEach(function (k) {
             if (f[k] === undefined || f[k] === now[k]) return;
             if (k === 'openAtPowerOn' && now[k] === undefined) return skip('launcher', DOCK_LABELS[k] + (f[k] ? ' on' : ' off'), 'This TV’s Vetro launcher does not open by itself at power-on.');
-            step('launcher', DOCK_LABELS[k] + (f[k] ? ' on' : ' off'), '/dock', {action: k, on: f[k]}, DOCK_ROOT[k] || (running && (k === 'noMotion' || k === 'openAtPowerOn' || k === 'nameLabels' || k === 'sourcesPage' || k === 'controlCenterHint')));
+            if ((k === 'navigationSounds' || k === 'openCloseSounds') && now[k] === undefined) return skip('launcher', DOCK_LABELS[k] + (f[k] ? ' on' : ' off'), 'This TV’s Vetro launcher plays no sounds.');
+            step('launcher', DOCK_LABELS[k] + (f[k] ? ' on' : ' off'), '/dock', {action: k, on: f[k]}, DOCK_ROOT[k] || (running && (k === 'noMotion' || k === 'openAtPowerOn' || k === 'navigationSounds' || k === 'openCloseSounds' || k === 'nameLabels' || k === 'sourcesPage' || k === 'controlCenterHint')));
         });
         if (f.volumeEdge && f.volumeEdge !== now.volumeEdge) step('launcher', 'Volume bar position: ' + f.volumeEdge, '/dock', {action: 'volumeEdge', edge: f.volumeEdge}, running);
         if (f.clock && f.clock !== now.clock) step('launcher', 'Clock: ' + (f.clock === 'off' ? 'off' : f.clock + '-hour'), '/dock', {action: 'clock', clock: f.clock}, running);
