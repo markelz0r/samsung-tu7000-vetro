@@ -54,11 +54,11 @@ function reinjectCommand(native) { return NATIVE[native] === true ? '/usr/bin/in
 
 // Tokens the bridge must hold back, beside the ones the shortcuts ask for (no duplicates).
 // flags: {volume: bool, pad: bool, guide: bool, colour: bool}. The TU7000/Tizen 5.5 build derives `home`
-// from a live launcher even with both optional panels off, and holds Info back for the dock's raw reader.
+// from a live launcher even with both optional panels off, and holds Info back for the dock (TU7000: the FIFO's toggle).
 function withTokens(tokens, flags) {
     var out = tokens.slice();
-    // The standalone dock reads Info (188) instead of Home (63) on the TU7000. Hold it back whenever
-    // the launcher is live so the bridge's forwarded copy cannot open Samsung's own Info UI too.
+    // On the TU7000 Info (188) also opens the dock (main.js sends it down the FIFO as `toggle`). Hold it back
+    // whenever the launcher is live so the bridge's forwarded copy cannot open Samsung's own Info UI too.
     if (runtime.homeToken && (flags && flags.home) && out.indexOf(runtime.homeToken) < 0) out.push(runtime.homeToken);
     Object.keys(GROUPS).forEach(function (g) {
         if (flags && flags[g]) GROUPS[g].forEach(function (t) { if (out.indexOf(t) < 0) out.push(t); });

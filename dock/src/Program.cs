@@ -126,12 +126,17 @@ namespace Launcher
         // the window is hidden, but only as an ecore_input event (evas drops it), so ecore's key events are watched too (WatchEcoreKeys):
         // a Home from another source (sent by name, the phone app, CEC) then opens the dock. The claim is made only after the input reader
         // has answered a real press, at that press's ShowDock: a TV whose reader does not hear the remote keeps Samsung's Home on the key.
+        // The TU7000 is the exception (--claim-at-start, and the service's `claim` word): its home code is Info (188), which the remote
+        // bridge holds back from the reader, so the reader can never vouch for the remote there. A launcher started again (the TV ends it at
+        // power-off) was left without the claim and Home opened Samsung's until the bridge happened to restart. There the claim is made at
+        // start, on the pre-mapped window, and the service asks for it again when tvlauncher.homeclaim does not name this process, and after
+        // each wake (RequestClaim). The state is HomeClaim (Core), which keeps the grab retryable and ecore's key watch single.
         // The first press after each start still shows Samsung's Home for a moment (the guard closes it). The
         // guard stays armed: on a firmware where Samsung's Home still starts, it is closed as before. The claim belongs to this process's
         // Wayland connection, so when the launcher exits Samsung's Home gets the key again. While it is granted, tvlauncher.homeclaim
         // holds this process's pid and the service sends its own Home down the FIFO (key-routing.js). A Home that reaches the hidden
         // window (WindowHome) is the echo of the press the reader answered, or a press of its own.
-        private static bool _claimHome, _claimTried, _homeClaimed, _rawHomeSeen;
+        private static HomeClaim _claim = new HomeClaim(false);
         private static string _claimPath;
         private const int KeygrabExclusive = 1 << 10;   // ELM_WIN_KEYGRAB_EXCLUSIVE
         // --home-launch APPID: the custom launcher mode. The Home key opens that app instead of the dock, and the dock
@@ -766,6 +771,7 @@ namespace Launcher
             // state for presence 0 before the window is mapped, or one frame can show it whole before the entrance starts.
             _dock.Apply(_ctl);
             _hideFor123 = false;
+            EndClaimMap();   // the window may be mapped for a claim, skipping the focus: the dock takes it as always
             MarkDock(true);
             Efl.evas_object_show(_win);
             Efl.elm_win_raise(_win);
@@ -1962,7 +1968,7 @@ namespace Launcher
                 if (_pad != null && _pad.IsOnScreen) return;
                 // Evas_Event_Key_Down starts with `const char *keyname`.
                 string key = Marshal.PtrToStringAnsi(Marshal.ReadIntPtr(eventInfo));
-                if (key == "XF86Home" && _homeClaimed && !DockActive) { WindowHome(); return; }
+                if (key == "XF86Home" && _claim.Claimed && !DockActive) { WindowHome(); return; }
                 if (Navigation.IsEcho(key, Efl.ecore_time_get())) return;
                 HandleKey(key);
             }
@@ -2479,6 +2485,7 @@ namespace Launcher
                             case Command.Pad: TogglePad(); break;
                             case Command.Rescan: if (_inputFds.Count > 0 || _homeCode > 0 || _learn) WatchNewNodes(); break;
                             case Command.Reload: ReloadLists(); break;
+                            case Command.Claim: RequestClaim(); break;
                         }
                     }
                 }
@@ -2576,7 +2583,7 @@ namespace Launcher
             // The focused dock also gets XF86Home through evas and hides itself: count it once.
             if (now - _lastHome < HomeDebounceSeconds) return;
             _lastHome = now;
-            if (raw) { _lastRawHome = now; _rawHomeSeen = true; }
+            if (raw) { _lastRawHome = now; _claim.RawPress(); }
             _perfWhy = "home";
             if (_homeLaunch != null)
             {
@@ -2626,28 +2633,92 @@ namespace Launcher
             return 0;
         }
 
-        /// <summary>Claims XF86Home once (--claim-home), after the input reader has heard a real press, and says how it went in the log.
+        /// <summary>Claims XF86Home once at the dock's show (--claim-home), after the input reader has heard a real press, and says how it went in the log.
         /// In custom launcher mode (_homeLaunch != null), the transparent focus-skipping window is briefly mapped for the grab and hidden again.</summary>
         private static void ClaimHome()
         {
-            if (!_claimHome || _claimTried || !_rawHomeSeen) return;
-            _claimTried = true;
+            if (!_claim.TryOnShow()) return;
             bool transient = _homeLaunch != null;
             if (transient) Efl.evas_object_show(_win);
+            ApplyClaim(false);
+            if (transient) Efl.ecore_timer_add(0.15, ClaimHideCb, IntPtr.Zero);
+        }
+
+        /// <summary>
+        /// A claim without a press: at start with --claim-at-start, and for the service's `claim` (dock.js keepHomeClaim), sent when
+        /// tvlauncher.homeclaim does not name this process and once after a wake. A grab held already is renewed. The grab needs a mapped
+        /// window: the pre-mapped one at start, the dock when it is up, otherwise the window is mapped for a moment (BeginClaimMap).
+        /// </summary>
+        private static void RequestClaim()
+        {
+            ClaimPlan plan = _claim.Request();
+            if (plan == ClaimPlan.None) { Log("home: claim asked for, but the launcher was started without --claim-home"); return; }
+            if (!_dockMapped && _premapTimer == IntPtr.Zero && _claimMapTimer == IntPtr.Zero) BeginClaimMap();
+            ApplyClaim(plan == ClaimPlan.Renew);
+        }
+
+        /// <summary>One grab of XF86Home: its log line, ecore's key watch at the first grant, and the claim file (this pid on a grant, removed otherwise).</summary>
+        private static void ApplyClaim(bool renew)
+        {
+            bool granted = false;
             try
             {
-                _homeClaimed = Efl.elm_win_keygrab_set(_win, "XF86Home", 0, 0, 0, KeygrabExclusive);
-                Log("home: claim " + (_homeClaimed ? "granted" : "refused"));
+                // A grab held already is let go first, then taken again: after a standby the compositor may no longer route the key to it,
+                // and the renewal does not depend on how it answers a second grab of a key this window holds.
+                if (renew) Efl.elm_win_keygrab_unset(_win, "XF86Home", 0, 0);
+                granted = Efl.elm_win_keygrab_set(_win, "XF86Home", 0, 0, 0, KeygrabExclusive);
+                Log("home: claim " + HomeClaim.Outcome(granted, renew));
             }
             catch (Exception ex) { Log("home: claim unavailable"); Log("home claim: " + ex.GetType().Name + " " + ex.Message); }
-            if (transient) Efl.ecore_timer_add(0.15, ClaimHideCb, IntPtr.Zero);
-            if (_homeClaimed) WatchEcoreKeys();
+            if (_claim.Result(granted)) WatchEcoreKeys();
+            string problem = HomeClaimFile.Write(_claimPath, granted, Libc.getpid());
+            if (problem != null) Log("home claim file: " + problem);
+        }
+
+        // The window mapped for a claim while nothing of ours is on screen: for ClaimMapSeconds, transparent (the dock is hidden, so none of
+        // it is drawn) and skipping the focus, so the app on screen keeps its keys. A dock that comes up meanwhile ends it (ShowDock).
+        private const double ClaimMapSeconds = 0.15;
+        private static IntPtr _claimMapTimer;
+        private static readonly Efl.TaskCb ClaimMapCb = OnClaimMapEnd;
+
+        private static void BeginClaimMap()
+        {
+            Efl.elm_win_prop_focus_skip_set(_win, true);
+            Efl.evas_object_show(_win);
+            _claimMapTimer = Efl.ecore_timer_add(ClaimMapSeconds, ClaimMapCb, IntPtr.Zero);
+        }
+
+        private static byte OnClaimMapEnd(IntPtr data)
+        {
+            _claimMapTimer = IntPtr.Zero;   // returning 0 makes ecore free the timer
             try
             {
-                if (_homeClaimed) File.WriteAllText(_claimPath, Libc.getpid().ToString(System.Globalization.CultureInfo.InvariantCulture));
-                else Libc.unlink(_claimPath);
+                if (_homeLaunch != null) { Efl.evas_object_hide(_win); return 0; }   // custom mode: the window always skips the focus
+                Efl.elm_win_prop_focus_skip_set(_win, false);
+                if (!_dockMapped) Efl.evas_object_hide(_win);
             }
-            catch (Exception ex) { Log("home claim file: " + ex.Message); }
+            catch (Exception ex) { Log("home claim map: " + ex.Message); }
+            return 0;
+        }
+
+        /// <summary>The dock is about to come up while the window is mapped for a claim: the map ends now and the window takes the focus again.</summary>
+        private static void EndClaimMap()
+        {
+            if (_claimMapTimer == IntPtr.Zero) return;
+            Efl.ecore_timer_del(_claimMapTimer);
+            _claimMapTimer = IntPtr.Zero;
+            if (_homeLaunch == null) Efl.elm_win_prop_focus_skip_set(_win, false);
+        }
+
+        // --claim-at-start: the claim is asked for once the main loop runs, while the window is still pre-mapped (OnPremap releases it at 0.5 s).
+        private const double ClaimAtStartSeconds = 0.1;
+        private static readonly Efl.TaskCb ClaimAtStartCb = OnClaimAtStart;
+
+        private static byte OnClaimAtStart(IntPtr data)
+        {
+            try { if (!_claim.Tried) { Log("home: claim at start"); RequestClaim(); } }   // a Home answered at start has claimed already
+            catch (Exception ex) { Log("home claim at start: " + ex.Message); }
+            return 0;
         }
 
         // The key events of ecore_input, for the claimed Home while the window is hidden (evas drops a key for a window that is not shown).
@@ -2665,15 +2736,18 @@ namespace Launcher
             catch (Exception ex) { Log("home: preload key event: " + ex.Message); }
         }
 
+        /// <summary>Watches ecore's key events, once for the life of the process (HomeClaim.Result asks for it only while there is no watch).</summary>
         private static void WatchEcoreKeys()
         {
+            bool ok = false;
             try
             {
                 PreloadEcoreKeyEvent();
-                bool ok = _ecoreKeyDown >= 0 && Efl.ecore_event_handler_add(_ecoreKeyDown, EcoreKeyCb, IntPtr.Zero) != IntPtr.Zero;
+                ok = _ecoreKeyDown >= 0 && Efl.ecore_event_handler_add(_ecoreKeyDown, EcoreKeyCb, IntPtr.Zero) != IntPtr.Zero;
                 Log("home: window keys " + (ok ? "on" : "refused"));
             }
             catch (Exception ex) { Log("home: window keys unavailable"); Log("home claim: " + ex.GetType().Name + " " + ex.Message); }
+            _claim.KeysWatching(ok);
         }
 
         private static byte OnEcoreKey(IntPtr data, int type, IntPtr ev)
@@ -3123,7 +3197,7 @@ namespace Launcher
                     if (_homeLaunch != null) Efl.elm_win_prop_focus_skip_set(_win, true);
                     Log(_homeLaunch != null ? "home key launches " + homeLaunch + "; the dock is not shown" : "home-launch: bad app id ignored");
                 }
-                _claimHome = Flag(args, "--claim-home");
+                _claim = new HomeClaim(Flag(args, "--claim-home"));
                 Libc.unlink(_claimPath);   // one left by a launcher that was killed
                 // The remote is opened now, before the pages and the warm-up: a Home pressed meanwhile waits in the node's buffer and is answered
                 // when the loop starts (DrainStartupInput). The fifo is still made after the warm-up: until it has a reader the service sends the
@@ -3204,8 +3278,9 @@ namespace Launcher
                 GC.Collect();
                 GC.WaitForPendingFinalizers();
                 System.Runtime.GCSettings.LatencyMode = System.Runtime.GCLatencyMode.SustainedLowLatency;
-                if (_claimHome) PreloadEcoreKeyEvent();
+                if (_claim.Enabled) PreloadEcoreKeyEvent();
                 DrainStartupInput();   // after the collection: a Home answered here goes straight to its first frame
+                if (_claim.Enabled && Flag(args, "--claim-at-start")) Efl.ecore_timer_add(ClaimAtStartSeconds, ClaimAtStartCb, IntPtr.Zero);
                 Log("elm_run");
                 Efl.elm_run();
                 Log("elm_run returned");

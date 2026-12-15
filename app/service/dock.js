@@ -24,6 +24,7 @@ var path = require('path');
 var catalog = require('./dock-catalog.js');
 var runtime = require('./dock-runtime.js').profile;
 var atomicFile = require('./atomic-file.js');
+var stateMove = require('./state-move.js');
 var remap = require('./remap.js');
 // Regular expressions compiled once at module load, not on every call.
 var QUOTE_RE = /'/g;
@@ -36,7 +37,9 @@ var TARGET_SOURCE_RE = /^source:/;
 var SLUG_RE = /^[a-z0-9_-]{1,40}$/;
 
 var SHARE = runtime.share;
-var STATE_FILE = SHARE + '/vetro-dock.json';
+var STATE_FILE = runtime.dockState || SHARE + '/vetro-dock.json';
+// Where an earlier build kept the settings, when it is not STATE_FILE (the TU7000 profile: dock-runtime.js dockState).
+var OLD_STATE_FILE = STATE_FILE !== SHARE + '/vetro-dock.json' ? SHARE + '/vetro-dock.json' : null;
 var APPS_FILE = SHARE + '/vetro-dock-apps.tsv';
 var CUSTOM_APPS_FILE = SHARE + '/vetro-dock-custom.tsv';      // the one-line list of the headless custom mode
 var APP_ID_RE = /^[A-Za-z0-9_.-]{1,120}$/;
@@ -44,6 +47,7 @@ var RUN_DIR = runtime.runtimeDir;                     // the dock's own pid, fif
 var PID_FILE = RUN_DIR + '/tvlauncher.pid';
 var FIFO = RUN_DIR + '/tvlauncher.fifo';
 var LOG_FILE = RUN_DIR + '/tvlauncher.log';
+var CLAIM_FILE = runtime.claimFile;                   // the launcher's pid while the compositor grants it Home (Program.cs HomeClaimFile)
 var DLL = 'tvlauncher-dotnet.dll';
 var UNIT = 'vetro-dock';                              // the dock's own systemd unit
 var HOME_APP = 'com.samsung.tv.csfs';
@@ -57,7 +61,7 @@ var PREVIEW_UNIT = 'com.samsung.tv.preview-updater';
 var PREVIEW_OFF = 'systemctl stop --no-block ' + PREVIEW_UNIT + '.service >/dev/null 2>&1; app_launcher -k ' + PREVIEW_UNIT + ' >/dev/null 2>&1 || true';
 var PREVIEW_ON = 'systemctl start --no-block ' + PREVIEW_UNIT + '.service >/dev/null 2>&1 || true';
 var AUTORUN_KEY = 'db/menu/smart_hub/ontvsetting/auto_start';   // Samsung's "Autorun Smart Hub"
-var HOME_CODE = runtime.homeCode;                     // Home on the forwarded remote Vetro creates (Info 188 on the TU7000 profile)
+var HOME_CODE = runtime.homeCode;                     // Home on the forwarded remote Vetro creates (63 on every profile)
 var START_WAIT_MS = 15000;
 var BOOT_WAIT_MS = 75000;                             // a start in the first minutes after a TV boot is slow
 var BOOT_WINDOW_S = 300;
@@ -79,6 +83,7 @@ var RETRY_MAX_MS = 300000;
 var CUSTOM_MAX_FAILURES = 6;
 var APP_CHECK_MS = 60000;                              // the chosen app is looked up about once a minute (by time: the supervision slows down)
 var APP_GONE_ROUNDS = 2;                               // and given up on when two lookups in a row say it is gone
+var CLAIM_TRIES = 3;                                   // `claim` requests per launcher process, counted again after each wake (keepHomeClaim)
 
 function wrap(s) { return 'echo ' + Buffer.from(s).toString('base64') + ' | base64 -d | sh'; }
 function q(s) { return "'" + String(s).replace(QUOTE_RE, "'\\''") + "'"; }
@@ -100,6 +105,23 @@ function parseCheck(out, re) {
     return {running: !!pid, pid: pid ? +pid[1] : null, other: other ? +other[1] : null, cheap: true};
 }
 
+// The Home claim file, read with the running check and the probe where the service keeps the claim (runtime.claimAtStart): `claim=<pid>`,
+// `claim=` when there is none. claimOf: the pid, null for no file (or one that does not hold a pid), undefined where it is not read.
+var CLAIM_READ = runtime.claimAtStart ? '; c=; [ -r ' + CLAIM_FILE + ' ] && read -r c < ' + CLAIM_FILE + '; echo "claim=$c"' : '';
+var PROBE_CLAIM_RE = /^claim=(.*)$/m, CLAIM_PID_RE = /^\d{1,9}$/;
+function claimOf(out) {
+    var m = PROBE_CLAIM_RE.exec(out || '');
+    if (!m) return undefined;
+    var v = m[1].trim();
+    return CLAIM_PID_RE.test(v) ? +v : null;
+}
+// One `claim` down the launcher's FIFO, only to the launcher that has this pid (a newer one claims at its own start), through a read-write
+// descriptor that never blocks (key-routing.js). Prints `sent` when the word went out.
+function claimLine(pid) {
+    return 'p=$(cat ' + PID_FILE + ' 2>/dev/null); if [ "$p" = "' + (+pid) + '" ] && [ -d /proc/$p ] && [ -p ' + FIFO + ' ]; then ' +
+        '( exec 3<>' + FIFO + ' && echo claim >&3 ) && echo sent; fi; true';
+}
+
 // The HDMI tiles of Samsung's Home row always arrive in the row by themselves (0.7.6: no longer a switch; one the user takes out
 // stays out, like any tile). Samsung's pictures for HDMI tiles are on unless the user turned them off with the 0.7.6 switch
 // (sourceImagesChosen): an older off was the default written into the state, not a choice.
@@ -111,6 +133,9 @@ function Dock(options) {
     this.execute = options.execute;
     this.dir = options.dir || path.join(__dirname, '..', 'native', 'dock');
     this.stateFile = options.stateFile || STATE_FILE;
+    // The settings an earlier build saved in the old place come over before anything reads them (state-move.js).
+    var oldState = 'oldStateFile' in options ? options.oldStateFile : options.stateFile ? null : OLD_STATE_FILE;
+    this.stateMoved = oldState ? stateMove.carryOver(fs, oldState, this.stateFile) : null;
     this.appsFile = options.appsFile || APPS_FILE;
     this.iconLibrary = options.iconLibrary || null;     // the icon library's base URL, for the dashboard (main.js ICON_LIBRARY)
     // Where the pictures the user uploads for tiles are kept (catalog.picturePath; tests: a temp folder).
@@ -171,6 +196,8 @@ function Dock(options) {
     this.idleHomeJustClosed = false;   // the last check closed Samsung Home: the next one says whether Samsung started it again at once
     this.idleHomeReturns = 0;          // closes in a row that Samsung undid before the next check (#41)
     this.idleHomeStopped = false;      // given up for this run of the service: Samsung keeps starting its Home again
+    // keepHomeClaim: the launcher process the requests were for, how many went out for it, whether a wake asks for a renewal, one at a time.
+    this.homeClaim = {pid: null, requests: 0, renew: false, pending: false};
 }
 
 Dock.prototype.installed = function () {
@@ -397,22 +424,28 @@ Dock.prototype.probe = function () {
         // No log file yet is normal. Without || true the missing file failed the whole read, and the user saw its raw
         // output, "dock= home=0 log:", as the error (#82).
         'echo "log:"; tail -n 6 ' + LOG_FILE + ' 2>/dev/null || true'
-    ].join('\n');
-    return this.execute(wrap(script), 8000).then(function (r) {
+    ];
+    if (runtime.claimAtStart) script.splice(script.length - 1, 0, 'echo "claim=$(cat ' + CLAIM_FILE + ' 2>/dev/null)"');
+    return this.execute(wrap(script.join('\n')), 8000).then(function (r) {
         var out = check(r, 'Status');
         var pid = PROBE_DOCK_RE.exec(out), home = PROBE_HOME_RE.exec(out);
-        return {running: !!pid, pid: pid ? +pid[1] : null, samsungHome: home ? home[1] === '1' : null,
+        var head = out.split('log:\n')[0];   // the claim line comes before the log, whose lines are the launcher's own
+        var p = {running: !!pid, pid: pid ? +pid[1] : null, samsungHome: home ? home[1] === '1' : null,
             log: out.split('log:\n')[1] ? out.split('log:\n')[1].trim() : ''};
+        if (runtime.claimAtStart) p.claim = claimOf(head);
+        return p;
     });
 };
 
 // Only "is it running": {running, pid, other, cheap: true}. See runningCheck().
 Dock.prototype.check = function () {
     var self = this;
-    return this.execute(runningCheck(PID_FILE, DLL, 'dock') + '; (' + HOME_PICTURE_SCRIPT + ') 2>/dev/null | sed -n "s/^cleared$/homepicture=cleared/p"; true', 6000).then(function (r) {
+    return this.execute(runningCheck(PID_FILE, DLL, 'dock') + CLAIM_READ + '; (' + HOME_PICTURE_SCRIPT + ') 2>/dev/null | sed -n "s/^cleared$/homepicture=cleared/p"; true', 6000).then(function (r) {
         var out = check(r, 'Status');
         if (/^homepicture=cleared$/m.test(out)) { self.homePictureClears = (self.homePictureClears || 0) + 1; self.homePictureAt = self.now(); }
-        return parseCheck(out, PROBE_DOCK_RE);
+        var c = parseCheck(out, PROBE_DOCK_RE);
+        if (runtime.claimAtStart) c.claim = claimOf(out);
+        return c;
     });
 };
 
@@ -521,7 +554,9 @@ Dock.prototype.statusNow = function () {
         entries: this.entries(), inputs: this.inputEntries(), allApps: this.allAppEntries(), allAppsHidden: this.hiddenAppEntries(), lastShardLaunch: this.lastShardLaunch, bootTimeline: this.timeline,
         runningCheck: this.cheapBroken ? 'full' : 'cheap'};   // which check the supervision uses (see runningNow)
     return this.probe().then(function (p) {
-        return Object.assign(base, {running: p.running, pid: p.pid, samsungHome: p.samsungHome, log: p.log});
+        var out = Object.assign(base, {running: p.running, pid: p.pid, samsungHome: p.samsungHome, log: p.log});
+        if (runtime.claimAtStart) out.homeClaim = self.homeClaimStatus(p);
+        return out;
     }).catch(function (e) {
         return Object.assign(base, {running: null, pid: null, samsungHome: null, log: '', probeError: e.message});
     });
@@ -591,7 +626,7 @@ Dock.prototype.startScript = function () {
         (!state.customApp && fs.existsSync(this.allAppsFile) ? ' --all-apps ' + q(this.allAppsFile) : '') +
         // Claim the Home key at the compositor in both Vetro and custom launcher modes (#184), so Samsung's Home no longer
         // flashes or triggers its transition before the dock or custom Home app appears; the guard stays armed as fallback.
-        ' --hidden --claim-home' + (state.customApp ? ' --no-premap --no-warmup --home-launch ' + state.customApp : '') +
+        ' --hidden --claim-home' + (runtime.claimAtStart ? ' --claim-at-start' : '') + (state.customApp ? ' --no-premap --no-warmup --home-launch ' + state.customApp : '') +
         // The launcher calls Vetro for a tile a plugin took over and to save the row: on the port this build answers on.
         (servicePort(this.port) ? ' --service-port ' + servicePort(this.port) : '') +
         ' --home-code ' + HOME_CODE + ' --kill-on-home ' + HOME_KILL.join(',') + (state.noMotion && !state.customApp ? ' --no-motion' : '') + (state.clock !== 'off' && !state.customApp ? ' --clock ' + state.clock : '') + (state.nameLabels && !state.customApp ? ' --name-labels' : '') + (!state.sourcesPage && !state.customApp ? ' --no-sources' : '') + (!state.controlCenterHint && !state.customApp ? ' --no-cards-hint' : '') + ' --volume-edge ' + state.volumeEdge +
@@ -624,7 +659,7 @@ Dock.prototype.stopLines = function () {
         'i=0; while [ $i -lt 30 ]; do case "$(systemctl is-active ' + UNIT + '.service 2>/dev/null)" in active|activating|deactivating|reloading) sleep 0.1; i=$((i+1)) ;; *) break ;; esac; done; ' +
         'systemctl reset-failed ' + UNIT + '.service >/dev/null 2>&1 || true; ' +
         'p=$(cat ' + PID_FILE + ' 2>/dev/null || true); if [ -n "$p" ] && tr "\\0" " " < /proc/$p/cmdline 2>/dev/null | grep -q ' + DLL +
-        '; then kill -9 $p; sleep 0.3; fi; rm -f ' + PID_FILE;
+        '; then kill -9 $p; sleep 0.3; fi; rm -f ' + PID_FILE + (runtime.claimAtStart ? ' ' + CLAIM_FILE : '');
 };
 
 Dock.prototype.writeCatalog = function () {
@@ -1611,6 +1646,36 @@ function idleHomeScript(allowKill) {
 Dock.prototype.noteWake = function () {
     this.wakeHomePending = true;
     this.wakeSeenAt = this.now();
+    // The Home claim is a grab at the compositor: it is renewed once after the standby, with a new count of requests (keepHomeClaim).
+    this.homeClaim.renew = true;
+    this.homeClaim.requests = 0;
+};
+
+// The Home claim where the bridge keeps the home code from the launcher's reader (runtime.claimAtStart, the TU7000). The launcher claims Home
+// at its own start (--claim-at-start), whoever started it: the dashboard's switch, a setting that restarts it, a rebuild, the supervision after
+// the TV ended it at power-off. This keeps the claim with the launcher that runs. The running check of every supervision round reads
+// tvlauncher.homeclaim already; when the file does not name the running launcher (a grab refused at start, a build that did not claim) or a
+// wake has been seen (the compositor may have dropped the grab over the standby), one `claim` goes down the FIFO and the launcher grabs Home,
+// or lets it go and grabs it again. At most CLAIM_TRIES requests for one launcher process, counted again after each wake, one at a time; after
+// that Samsung's Home keeps the key and the status says so. Nothing is restarted for it, and with the launcher off nothing is asked.
+Dock.prototype.keepHomeClaim = function (p) {
+    var c = this.homeClaim, self = this;
+    if (!runtime.claimAtStart || !p || !p.running || !p.pid || p.claim === undefined) return Promise.resolve();
+    if (c.pid !== p.pid) { c.pid = p.pid; c.requests = 0; }
+    if (p.claim === p.pid && !c.renew) { c.requests = 0; return Promise.resolve(); }
+    if (c.pending) return Promise.resolve();
+    if (c.requests >= CLAIM_TRIES) { c.renew = false; return Promise.resolve(); }
+    c.pending = true;
+    return Promise.resolve().then(function () { return self.execute(wrap(claimLine(p.pid)), 6000); }).then(function (r) {
+        // Counted only when the word went out: a launcher whose FIFO is not there yet is asked again at the next round.
+        if (r && !r.exit_code && !r.timed_out && /^sent$/m.test(r.stdout || '')) { c.requests++; c.renew = false; }
+    }).catch(function () { /* the next round asks again */ }).then(function () { c.pending = false; });
+};
+
+// For the dashboard: whether the running launcher holds Home, how many requests went out for it, and whether the service stopped asking.
+Dock.prototype.homeClaimStatus = function (p) {
+    var c = this.homeClaim, held = !!(p && p.running && p.pid && p.claim === p.pid), asked = p && p.pid && c.pid === p.pid ? c.requests : 0;
+    return {held: held, requests: asked, gaveUp: !held && asked >= CLAIM_TRIES};
 };
 
 Dock.prototype.maintainIdleHome = function (state) {
@@ -1753,7 +1818,7 @@ Dock.prototype.supervise = function (agentConnected) {
             self.relisted = true; self.refreshPending = false;
             return self.launch(false).then(function () { self.failures = 0; self.superviseFailed = false; self.lastError = null; self.up(); return 'started'; });
         }
-        if (p.running) { self.failures = 0; if (self.superviseFailed) { self.superviseFailed = false; self.lastError = null; } self.up(); return self.closeHomeOnce(p.samsungHome).then(function () { return self.maintainIdleHome(state); }).then(function () { return self.showAtPowerOn(state); }).then(function () { return self.refreshCatalogLater(); }).then(function () { return 'running'; }); }
+        if (p.running) { self.failures = 0; if (self.superviseFailed) { self.superviseFailed = false; self.lastError = null; } self.up(); return self.keepHomeClaim(p).then(function () { return self.closeHomeOnce(p.samsungHome); }).then(function () { return self.maintainIdleHome(state); }).then(function () { return self.showAtPowerOn(state); }).then(function () { return self.refreshCatalogLater(); }).then(function () { return 'running'; }); }
         return self.launch(true).then(function () { self.failures = 0; self.superviseFailed = false; self.lastError = null; self.up(); return self.refreshCatalogLater(); }).then(function () { return 'started'; });
     }).then(function (result) {
         return custom ? self.checkCustomApp(state.customApp).then(function (gone) { return gone || result; }) : result;

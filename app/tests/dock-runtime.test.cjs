@@ -69,7 +69,9 @@ assert.ok(!unitStart.includes('--collect') && !unitStart.includes(' -p '), 'syst
 assert.ok(!start.includes('Restart=on-failure'), 'the TU7000 vendor systemd-run rejects the Restart property; supervision supplies recovery');
 assert.ok(start.includes('AUL_APPID=vetrotvapp'), 'the package is the AUL identity used by the TU7000 report');
 assert.ok(start.includes('nice -n -10 setsid nohup /usr/bin/dotnet-launcher --standalone'), 'detached fallback uses the same signed host');
-assert.ok(start.includes('--home-code 188'));
+assert.ok(start.includes('--home-code 63'), 'the launcher answers the remote\'s own Home (63), not Info');
+assert.ok(start.includes(' --hidden --claim-home --claim-at-start'), 'the TU7000 launcher claims Home at start');
+assert.ok(!stockStart.includes('--claim-at-start'), 'stock claims at the first Home press, as before');
 assert.ok(start.includes('--apps \'/opt/usr/apps/vetrotvapp/shared/vetro/vetro-dock-apps.tsv\''));
 assert.ok(start.includes('--inputs \'' + dock.inputsFile + '\''));
 assert.ok(start.includes('--all-apps \'' + dock.allAppsFile + '\''));
@@ -77,7 +79,7 @@ assert.equal(dock.inputListPath(), dock.inputsFile);
 assert.ok(start.includes('mkdir -p /opt/usr/apps/vetrotvapp/shared/vetro; chmod 0777 /opt/usr/apps/vetrotvapp/shared/vetro; chsmack -a \'*\' /opt/usr/apps/vetrotvapp/shared/vetro'));
 assert.ok(start.includes('cat /opt/usr/apps/vetrotvapp/shared/vetro/tvlauncher.pid'));
 assert.ok(start.includes('rm -f /opt/usr/apps/vetrotvapp/shared/vetro/tvlauncher.fifo'));
-assert.equal(dock.stateFile, '/opt/usr/apps/vetrotvapp/shared/vetro/vetro-dock.json');
+assert.equal(dock.stateFile, '/opt/usr/home/owner/share/vetro-dock-tizen55.json', 'the settings are kept where a package install does not reach');
 assert.equal(dock.customAppsFile, '/opt/usr/apps/vetrotvapp/shared/vetro/vetro-dock-custom.tsv');
 assert.equal(keys.DOCK_FIFO, '/opt/usr/apps/vetrotvapp/shared/vetro/tvlauncher.fifo');
 assert.equal(keys.DOCK_CLAIM, '/opt/usr/apps/vetrotvapp/shared/vetro/tvlauncher.homeclaim');
@@ -95,4 +97,4 @@ assert.equal(volume.wants({code: 188, action: 'down', decision: 'blocked'}, {vol
 
 // Restore the stock profile for any suite that loads this one in the same process.
 load(source); clearConsumers();
-console.log('PASS dock runtime: stock unchanged, TU7000 host/AUL/absolute DLL/catalogs/Home 188 and aligned pid, FIFO, claim paths');
+console.log('PASS dock runtime: stock unchanged, TU7000 host/AUL/absolute DLL/catalogs/Home 63 claimed at start and aligned pid, FIFO, claim paths');

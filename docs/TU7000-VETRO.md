@@ -29,8 +29,12 @@ Root setup is documented in [`TU7000-ROOTING.md`](TU7000-ROOTING.md).
 | Dock FIFO | `tvlauncher.fifo` in the shared directory |
 | Home claim | `tvlauncher.homeclaim` in the shared directory |
 | Dock log | `tvlauncher.log` in the shared directory |
+| Launcher settings | `/opt/usr/home/owner/share/vetro-dock-tizen55.json` |
+| Tuner settings | `/opt/usr/home/owner/share/vetro-tuner-tizen55.json` |
 | AUL app/package ID | `vetrotvapp` |
-| Home/Info token | `188` |
+| Launcher home code | `63` (Home), as on stock |
+| Info token | `188`, held back by the bridge |
+| Home claim at start | `--claim-at-start`, kept by the service |
 
 The launcher DLL is run by absolute path from the installed WGT. The service
 does not require `/usr/bin/dotnet`.
@@ -67,15 +71,46 @@ a uinput copy. The TU7000 profile holds these codes for Vetro:
 
 | Code | Key | Route |
 |---|---|---|
-| `188` | Info | Opens/toggles Vetro |
-| `63` | Home | Samsung fallback; Vetro window claim is preferred while interception is on |
+| `63` | Home | Vetro dock, through the launcher's Home claim (below); Samsung's Home when the claim is refused |
+| `188` | Info | Also opens/toggles Vetro (FIFO `toggle`) |
 | `66` | Mute | Vetro volume pill |
 | `67` | Volume − | Vetro volume pill |
 | `68` | Volume + | Vetro volume pill |
 
-Info is also mapped to the dock FIFO `toggle` route because the standalone
-host can retain forwarding nodes while its raw evdev callbacks are quiet.
-Ordinary navigation, Return and Back remain native.
+Info is also mapped to the dock FIFO `toggle` route, a second way to open the
+dock beside Home. Ordinary navigation, Return and Back remain native.
+
+## Home claim
+
+Home opens the dock through an exclusive grab of `XF86Home` at the Tizen
+keyrouter, made by the launcher's window. The launcher writes its pid to
+`tvlauncher.homeclaim` while the grab is granted, and the service sends Home
+down the FIFO only when that file names the running launcher.
+
+Stock Vetro grabs Home at the dock's first show after its reader has heard a
+Home press. On the TU7000 the launcher is started again often: by the
+dashboard's switch, a setting that restarts it, a rebuild, or the supervision
+after the TV ended it at power-off. A new process starts without the claim, so
+the first Home presses after it reached Samsung's Home. (Before this, the
+profile's launcher home code was Info `188`, which the bridge holds back, so a
+new launcher claimed Home only during a bridge restart.)
+
+The TU7000 profile therefore:
+
+1. starts the launcher with `--claim-at-start`: the claim is made once the
+   main loop runs, mapping the window for a moment without taking the focus;
+2. reads `tvlauncher.homeclaim` with every supervision check. When it does not
+   name the running launcher, or after a wake (the compositor may drop the grab
+   over standby), one `claim` goes down the FIFO and the launcher grabs Home,
+   or renews the grab it holds;
+3. sends at most three requests per launcher process, counted again after each
+   wake, one at a time and only while the launcher runs. After that Samsung's
+   Home keeps the key, and the dashboard's dock status says so
+   (`homeClaim: {held, requests, gaveUp}`).
+
+Nothing is restarted for the claim. Switching the launcher off stops the
+process, which releases the grab, and removes the claim file. The Remapper's
+Home goes through the same claim file, so it follows the same state.
 
 ## Volume response candidate
 
@@ -147,8 +182,35 @@ Do not expose port 8099, SDB or the root queue outside the trusted LAN.
 
 Vetro state remains under:
 
-- `/opt/usr/apps/vetrotvapp/shared/vetro`
-- `/opt/usr/home/owner/share/vetro-remap.json`
+- `/opt/usr/home/owner/share`: the launcher's and the tuner's settings
+  (`vetro-dock-tizen55.json`, `vetro-tuner-tizen55.json`), the Remapper's
+  `vetro-remap.json` and Vetro's other `vetro-*` files;
+- `/opt/usr/apps/vetrotvapp/shared/vetro`: what the launcher and the tuner
+  read themselves (app lists, tile pictures, the tuner's features file) and
+  their runtime files.
+
+A package install (Apps2Samsung, 2026-12-15) recreates the package's `shared/`
+folder, so `shared/vetro` comes back empty. The settings are kept in the
+owner's share for that reason: after an install the launcher keeps its switch
+and settings, and the supervision starts it and builds its app lists again.
+Pictures uploaded for tiles are still in `shared/vetro`, which the launcher
+can read and the owner's share it cannot, so they have to be uploaded again
+after an install.
+
+Builds before this change kept both settings files in `shared/vetro`. At its
+first start this build copies such a file to the owner's share when it is
+newer than the one there (`state-move.js`), and leaves the old file in place
+for an earlier build. An install of this build over an earlier one empties
+`shared/vetro` before this build starts, so nothing is left to copy: copy
+`vetro-dock.json` to `/opt/usr/home/owner/share/vetro-dock-tizen55.json`
+(owner `owner:users`) before such an install, or turn the launcher on again
+after it.
+
+Apps2Samsung reaches a TV whose Host PC IP is `127.0.0.1` through Vetro's own
+SDB tunnel on port 26201, which needs **Allow SDB from the local network** on
+during the install. Its pre-install check still warns that the install service
+is not running (it probes port 26101); `--yes` passes it. Turn the switch off
+again afterwards.
 
 The root carrier and its rollback are independent of Vetro. Removing or
 restoring Vetro does not restore the firmware carrier. Follow the root rollback

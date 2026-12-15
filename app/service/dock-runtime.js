@@ -19,12 +19,19 @@ var STOCK = {
     helperHost: null,
     absoluteDll: false,
     aulAppId: null,
+    // The service's own settings files: only the service reads them.
+    dockState: STOCK_SHARE + '/vetro-dock.json',
+    tunerState: STOCK_SHARE + '/vetro-tuner.json',
     homeCode: 63,
-    homeToken: null
+    homeToken: null,
+    // The launcher's reader hears Home (63) on the bridge's forwarding copy: Home is claimed at the first press, as upstream.
+    claimAtStart: false
 };
 // dotnet-launcher drops the owner's private-home capabilities. The root-made, service-writable
-// share holds both its runtime files and the generated catalogs. Code 188 is Info on the older
-// TU7000 remote; it must be held back by Vetro's input bridge (volume-keys.js withTokens).
+// share holds both its runtime files and the generated catalogs. The launcher's reader answers the
+// remote's own Home (63), as on stock. Code 188 is Info on the TU7000 remote: held back by Vetro's input
+// bridge while the launcher runs and sent to it as `toggle` (volume-keys.js withTokens, main.js), a second
+// way to open the dock that does not replace Home.
 var TIZEN55 = {
     name: 'tizen55',
     tizen55: true,
@@ -39,12 +46,22 @@ var TIZEN55 = {
     fifo: TIZEN_SHARE + '/tvlauncher.fifo',
     claimFile: TIZEN_SHARE + '/tvlauncher.homeclaim',
     logFile: TIZEN_SHARE + '/tvlauncher.log',
+    // The service's own settings (the launcher's and the tuner's switches) live in the owner's share, beside the Remapper's, which a
+    // package install leaves alone: it recreates the package's shared/ folder empty. Their own names keep them apart from a stock
+    // build's files there. The launcher's lists and pictures stay in TIZEN_SHARE, the one folder it can read, and the lists are built
+    // again when they are missing. A file an earlier build left in TIZEN_SHARE is carried over once (state-move.js).
+    dockState: STOCK_SHARE + '/vetro-dock-tizen55.json',
+    tunerState: STOCK_SHARE + '/vetro-tuner-tizen55.json',
     host: '/usr/bin/dotnet-launcher --standalone',
     helperHost: '/usr/bin/dotnet-launcher --standalone',
     absoluteDll: true,
     aulAppId: 'vetrotvapp',
-    homeCode: 188,
-    homeToken: '188'
+    homeCode: 63,
+    homeToken: '188',
+    // The launcher claims Home at start (--claim-at-start) instead of after a first press its reader answered, and the service keeps the
+    // claim with the running launcher (dock.js keepHomeClaim): a launcher started again (the TV ends it at power-off) must not leave the
+    // first Home presses to Samsung's Home, and the standalone host's reader is not relied on to make the claim.
+    claimAtStart: true
 };
 
 module.exports = {tizen55: TIZEN_55, profile: TIZEN_55 ? TIZEN55 : STOCK};

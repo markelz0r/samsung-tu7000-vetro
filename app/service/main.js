@@ -94,6 +94,10 @@ var tunerModule = require('./tuner.js');
 var tuner = new tunerModule.Tuner({execute: agentExecute, build: nativeBuild, noMotion: function () { return dock.readState().noMotion; },
     // The Guide key is held back by the remote bridge only while the tuner is on: the bridge restarts with the new key list, if it is on.
     onChange: function () { if (inputPreference().enabled) { stopInput('keys'); return vetroUiInput(); } }});
+// TU7000: settings an earlier build kept in the launcher's share, which a package install empties, came over to their new place (state-move.js).
+[['launcher', dock], ['tuner', tuner]].forEach(function (x) {
+    if (x[1].stateMoved && x[1].stateMoved !== 'none' && x[1].stateMoved !== 'kept') console.log('VETRO ' + x[0] + ' settings from the earlier place: ' + x[1].stateMoved);
+});
 var hbbtv = new (require('./hbbtv.js').Control)(agentExecute);
 // #135: factory, hotel and shop apps, and the Aging key AgingApp can leave at 1 (factory-apps.js).
 var factoryApps = require('./factory-apps.js');
@@ -1309,9 +1313,9 @@ function handlePhysicalEvent(source,event){
         volumeRepeat.event(event);
         return;
     }
-    // TU7000's standalone host can stop delivering its evdev fd callbacks even though
-    // it still holds the forwarding nodes. Keep Info raw in the dock (Home's claim),
-    // but toggle through its FIFO as a reliable second route for that same blocked key.
+    // TU7000: Info (188) is held back by the bridge and opens or closes the dock through
+    // its FIFO, a second way beside Home. Home itself is the launcher's claim, made at
+    // its start and kept by the supervision (dock.js keepHomeClaim).
     if(dockModule.RUNTIME.homeToken && event.decision==='blocked' && String(event.code)===dockModule.RUNTIME.homeToken && event.action==='down'){
         keyRouteOpts.relay('toggle');
         return;

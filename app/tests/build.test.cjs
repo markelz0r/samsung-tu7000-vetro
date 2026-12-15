@@ -32,7 +32,7 @@ assert.deepEqual(names.filter(name => !name.startsWith('native/dock/res/') && !n
     'config.xml', 'icon.png', 'index.html', 'native/TvState.dll', 'native/TvState.runtimeconfig.json', 'service/tv-state.js', 'service/volume-keys.js', 'service/key-routing.js', 'service/input-sources.js',
     'native/dock/tvlauncher-dotnet.dll', 'native/dock/tvlauncher-dotnet.runtimeconfig.json', 'native/dock/tvlauncher-dotnet.deps.json', 'service/dock.js', 'service/dock-catalog.js', 'service/dock-runtime.js',
     'native/tuner/vetro-tuner.dll', 'native/tuner/vetro-tuner.runtimeconfig.json', 'service/tuner.js', 'service/plugin-tuner.js', 'service/tuner-page.js', 'service/vetro-ui.js', 'service/osd-page.js',
-    'service/auth.js', 'service/build-info.js', 'service/blocklist.js', 'service/exec-error.js', 'service/factory-apps.js', 'service/device-info.js', 'service/component-facts.js', 'service/about-photo.js','service/app-catalog.js', 'service/app-facts.js', 'service/app-groups.js','service/app-registry.js', 'service/atomic-file.js', 'service/dashboard.js', 'service/physical-input.js', 'service/presence.js', 'service/apps.js', 'service/component-actions.js','service/control.js',     'service/debloat.js', 'service/diagnostic-report.js', 'service/hbbtv.js','service/home-order.js','service/home-cleanup.js','service/registry-version.js','service/local-dns.js','service/menu-settings.js','service/main.js',
+    'service/auth.js', 'service/build-info.js', 'service/blocklist.js', 'service/exec-error.js', 'service/factory-apps.js', 'service/device-info.js', 'service/component-facts.js', 'service/about-photo.js','service/app-catalog.js', 'service/app-facts.js', 'service/app-groups.js','service/app-registry.js', 'service/atomic-file.js', 'service/state-move.js', 'service/dashboard.js', 'service/physical-input.js', 'service/presence.js', 'service/apps.js', 'service/component-actions.js','service/control.js',     'service/debloat.js', 'service/diagnostic-report.js', 'service/hbbtv.js','service/home-order.js','service/home-cleanup.js','service/registry-version.js','service/local-dns.js','service/menu-settings.js','service/main.js',
     'service/mqtt-bridge.js', 'service/mqtt.js', 'service/compat.js', 'service/package-info.js', 'service/performance-mode.js',
     'service/platform.js',
     'service/plugin-host.js',
@@ -91,6 +91,8 @@ const stockRuntime = runtimeOf(files);
 assert.equal(stockRuntime.tizen55, false);
 assert.equal(stockRuntime.profile.homeCode, 63);
 assert.equal(stockRuntime.profile.homeToken, null);
+assert.equal(stockRuntime.profile.dockState, '/opt/usr/home/owner/share/vetro-dock.json', 'stock keeps its settings where they were');
+assert.equal(stockRuntime.profile.tunerState, '/opt/usr/home/owner/share/vetro-tuner.json');
 assert.equal(runtimeOf(build.collectFiles()).tizen55, false, 'VETRO_PORT alone does not select Tizen 5.5');
 process.env.VETRO_TIZEN55 = '1';
 try {
@@ -105,13 +107,15 @@ try {
     assert.equal(profile.helperHost, '/usr/bin/dotnet-launcher --standalone');
     assert.equal(profile.absoluteDll, true);
     assert.equal(profile.aulAppId, 'vetrotvapp', 'the package identity used by the TU7000 signed host');
-    assert.equal(profile.homeCode, 188);
+    assert.equal(profile.homeCode, 63, 'the launcher answers the remote\'s own Home, not Info');
     assert.equal(profile.homeToken, '188');
     assert.equal(profile.home, '/opt/usr/apps/vetrotvapp/shared/vetro');
     assert.equal(profile.share, '/opt/usr/apps/vetrotvapp/shared/vetro');
     assert.equal(profile.pidFile, '/opt/usr/apps/vetrotvapp/shared/vetro/tvlauncher.pid');
     assert.equal(profile.fifo, '/opt/usr/apps/vetrotvapp/shared/vetro/tvlauncher.fifo');
     assert.equal(profile.claimFile, '/opt/usr/apps/vetrotvapp/shared/vetro/tvlauncher.homeclaim');
+    assert.equal(profile.dockState, '/opt/usr/home/owner/share/vetro-dock-tizen55.json', 'TU7000 settings outside the package\'s shared folder');
+    assert.equal(profile.tunerState, '/opt/usr/home/owner/share/vetro-tuner-tizen55.json');
     assert.equal(tizenFiles.find(f => decodeURIComponent(f.uri) === 'service/dock.js').data.toString(), text(files, 'service/dock.js'), 'the dock code itself is shared');
     assert.ok(text(tizenFiles, 'service/main.js').includes('home:live'), 'a live launcher intercepts Info even with volume and 123 off');
     assert.ok(!text(files, 'service/main.js').includes('home:live'), 'stock main.js is unchanged');

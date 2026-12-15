@@ -21,6 +21,7 @@ var fs = require('fs');
 var os = require('os');
 var path = require('path');
 var atomicFile = require('./atomic-file.js');
+var stateMove = require('./state-move.js');
 var runtime = require('./dock-runtime.js').profile;
 // Regular expressions compiled once at module load, not on every call.
 var QUOTE_RE = /'/g;
@@ -29,7 +30,9 @@ var PROBE_FLAG_RE = /^(client|tvs|dotnet|viewer)=([01])$/gm;       // stateful: 
 var LOG_SPLIT = 'log:\n';
 
 var SHARE = runtime.share;
-var STATE_FILE = SHARE + '/vetro-tuner.json';
+var STATE_FILE = runtime.tunerState || SHARE + '/vetro-tuner.json';
+// Where an earlier build kept the settings, when it is not STATE_FILE (the TU7000 profile: dock-runtime.js tunerState).
+var OLD_STATE_FILE = STATE_FILE !== SHARE + '/vetro-tuner.json' ? SHARE + '/vetro-tuner.json' : null;
 var RUN_DIR = runtime.runtimeDir;                     // the tuner's own pid and log, next to the launcher's
 var PID_FILE = RUN_DIR + '/vetro-tuner.pid';
 var LOG_FILE = RUN_DIR + '/vetro-tuner.log';
@@ -74,6 +77,9 @@ function Tuner(options) {
     this.execute = options.execute;
     this.dir = options.dir || path.join(__dirname, '..', 'native', 'tuner');
     this.stateFile = options.stateFile || STATE_FILE;
+    // The settings an earlier build saved in the old place come over before anything reads them (state-move.js).
+    var oldState = 'oldStateFile' in options ? options.oldStateFile : options.stateFile ? null : OLD_STATE_FILE;
+    this.stateMoved = oldState ? stateMove.carryOver(fs, oldState, this.stateFile) : null;
     this.featuresFile = options.featuresFile || FEATURES_FILE;
     this.sleep = options.sleep || function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
     this.now = options.now || Date.now;
