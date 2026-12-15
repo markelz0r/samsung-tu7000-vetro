@@ -51,8 +51,9 @@ assert.equal(keys.DOCK_FIFO, '/home/owner/tvlauncher.fifo');
 assert.equal(keys.DOCK_CLAIM, '/home/owner/tvlauncher.homeclaim');
 assert.equal(volume.FIFO, '/home/owner/tvlauncher.fifo');
 assert.equal(volume.withTokens([], {}).length, 0, 'stock adds no Home token');
+assert.equal(load(source).upstreamUpdates, true, 'the stock build takes Vetro\'s published updates');
 
-load(generated);
+assert.equal(load(generated).upstreamUpdates, false, 'the TU7000 fork takes no upstream update bundle');
 clearConsumers();
 dockModule = require('../service/dock.js'); keys = require('../service/key-routing.js'); volume = require('../service/volume-keys.js');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vetro-tizen55-'));

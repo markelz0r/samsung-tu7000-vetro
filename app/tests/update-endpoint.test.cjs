@@ -23,5 +23,26 @@ function call(method, url, body) {
   assert.equal((await call('POST', '/update/rollback')).status, 409);
   // No published update list (GitHub 404) reads as such, not as a GitHub failure.
   assert.match(require('fs').readFileSync(require('path').join(__dirname, '../service/dashboard.js'), 'utf8'), /r\.status===404&&kind==='update list'\?'No update has been published yet\.'/);
-  console.log('PASS update endpoints: status, refusal of an unsigned bundle, no rollback without a backup');
+  // The TU7000 fork (dock-runtime.js upstreamUpdates: false) takes no upstream bundle: no key, the dashboard's check is off
+  // ("updates are installed with Apps2Samsung"), and even a bundle sent by hand is refused before anything is read.
+  const runtime = require('../service/dock-runtime.js');
+  const fork = require('./service-harness.cjs')(require('path').resolve(__dirname, '..'),
+    {dependencies: {'./dock-runtime.js': {tizen55: true, profile: Object.assign({}, runtime.profile, {upstreamUpdates: false})}}});
+  fork.context.platform = service.context.platform;
+  function callFork(method, url, body) {
+    return new Promise(resolve => {
+      const req = new EventEmitter(); req.method = method; req.url = url; req.headers = {};
+      let status; const res = {setHeader() {}, writeHead: n => {status = n;}, end: text => resolve({status, body: JSON.parse(text)})};
+      fork.router(req, res);
+      if (method === 'POST') { req.emit('data', Buffer.from(body || '')); req.emit('end'); }
+    });
+  }
+  const forkStatus = await callFork('GET', '/update');
+  assert.equal(forkStatus.status, 200); assert.equal(forkStatus.body.configured, false, 'the fork shows no update channel');
+  const forkApply = await callFork('POST', '/update/apply', '{"format":"vetro-update"}');
+  assert.equal(forkApply.status, 400); assert.equal(forkApply.body.code, 'no-key', 'the fork refuses any bundle');
+  assert.equal(runtime.profile.upstreamUpdates, true, 'the stock build keeps its update channel');
+  assert.match(require('fs').readFileSync(require('path').join(__dirname, '../service/dashboard.js'), 'utf8'), /s\.configured\?'':' · updates are installed with Apps2Samsung'/);
+
+  console.log('PASS update endpoints: status, refusal of an unsigned bundle, no rollback without a backup, no upstream bundles in the TU7000 fork');
 })().catch(e => { console.error(e); process.exitCode = 1; });

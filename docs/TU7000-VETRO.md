@@ -137,6 +137,16 @@ The root-agent and native Samsung fallbacks are unchanged: a key pressed while
 the launcher restarts still reaches Samsung, so Mute there is Samsung's own
 mute, with its banner.
 
+## Updates
+
+This build takes no Vetro self-update. A bundle signed with Vetro's release
+key would put upstream's service, launcher and dashboard over the TU7000 ones
+(the Tizen 5.5 profile, the Home claim, the volume route), so the TU7000
+profile (`upstreamUpdates: false` in `dock-runtime.js`) gives the updater no
+key: the dashboard shows "updates are installed with Apps2Samsung", its check
+button is off, and `/update/apply` refuses every bundle (`no-key`). Install a
+new build with Apps2Samsung, as described below.
+
 ## Build
 
 Install the signing builder dependencies locally:

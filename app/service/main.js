@@ -1817,7 +1817,9 @@ bridge.setTopics(remapStore.rules.filter(function(r){return r.enabled&&r.trigger
 // bridge.start() is called by startBridge(), once this copy of the service is the one that answers (see the listen handler).
 // Self-update (docs/UPDATING.md): a bundle signed with the Vetro release key replaces the package files in place.
 // Nothing is checked or downloaded here; the dashboard fetches the bundle in the browser and sends it to /update/apply.
-var updater = new Updater({publicKey: require('./update-key.js'), installDir: path.resolve(__dirname, '..'),
+// A build whose runtime profile takes no upstream bundles (the TU7000 fork, dock-runtime.js) gets no key: updater.js then reports the
+// channel as not configured and refuses every bundle ('no-key').
+var updater = new Updater({publicKey: require('./dock-runtime.js').profile.upstreamUpdates === false ? null : require('./update-key.js'), installDir: path.resolve(__dirname, '..'),
     workDir: process.env.VETRO_UPDATE_DIR || dockModule.RUNTIME.share + '/vetro-update', buildInfo: buildInfo, execute: agentExecute, dockStopCommand: dock.stopLines() + '\n' + tuner.stopLines(),
     source: process.env.VETRO_UPDATE_SOURCE || 'https://raw.githubusercontent.com/andrearicci93/vetro/updates/'});
 // Once the root agent has connected, a freshly updated version restarts the launcher if the update changed its files,

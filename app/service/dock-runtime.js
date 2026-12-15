@@ -25,7 +25,9 @@ var STOCK = {
     homeCode: 63,
     homeToken: null,
     // The launcher's reader hears Home (63) on the bridge's forwarding copy: Home is claimed at the first press, as upstream.
-    claimAtStart: false
+    claimAtStart: false,
+    // Self-update from Vetro's published bundles (main.js, updater.js).
+    upstreamUpdates: true
 };
 // dotnet-launcher drops the owner's private-home capabilities. The root-made, service-writable
 // share holds both its runtime files and the generated catalogs. The launcher's reader answers the
@@ -61,7 +63,11 @@ var TIZEN55 = {
     // The launcher claims Home at start (--claim-at-start) instead of after a first press its reader answered, and the service keeps the
     // claim with the running launcher (dock.js keepHomeClaim): a launcher started again (the TV ends it at power-off) must not leave the
     // first Home presses to Samsung's Home, and the standalone host's reader is not relied on to make the claim.
-    claimAtStart: true
+    claimAtStart: true,
+    // This build is a fork: a bundle signed with Vetro's release key would put upstream's service, launcher and dashboard over the
+    // TU7000 ones (this profile, the Home claim, the volume route). It carries no update key, so the dashboard's update check is off and
+    // /update/apply refuses; it is updated with Apps2Samsung, like a first install.
+    upstreamUpdates: false
 };
 
 module.exports = {tizen55: TIZEN_55, profile: TIZEN_55 ? TIZEN55 : STOCK};
