@@ -13,7 +13,7 @@ var volumeKeys = require('./volume-keys.js'), keyRouting = require('./key-routin
 var ACTIONS = {press: true, down: true, up: true};
 // The remote's code of each key Vetro can take back, by the name a Shard sends.
 var CODES = {};
-Object.keys(volumeKeys.KEYS).forEach(function (code) { CODES[volumeKeys.KEYS[code].native] = code; });
+Object.keys(volumeKeys.KEYS).forEach(function (code) { if (volumeKeys.KEYS[code]) CODES[volumeKeys.KEYS[code].native] = code; });
 // The names a Shard may send: control.js's list and the keys Vetro takes back (123 is XF86More, which is not in control.js's list).
 var NAMES = control.KEYS.concat(Object.keys(CODES).filter(function (name) { return control.KEYS.indexOf(name) < 0; }));
 function byName(name) { return control.injectCommand(name) || volumeKeys.reinjectCommand(name); }

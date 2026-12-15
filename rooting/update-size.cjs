@@ -36,6 +36,10 @@ function measure(files, from) {
     const installed = require(path.join(fixtures(from), 'installed.json')).variants;
     const to = targetVersion(files), next = {};
     files.filter(f => Old.okPath(f.name)).forEach(f => { next[f.name] = sha(f.data); });
+    // The installer only names files in the signed bundle in its changed list. Stable baseline files,
+    // deliberately left out of that bundle by release.cjs, therefore cost no paths in the apply script.
+    const baseline = installed[Object.keys(installed)[0]].files;
+    Object.keys(baseline).filter(n => Old.okPath(n)).forEach(n => { if (next[n] === undefined) next[n] = baseline[n]; });
     return Object.keys(installed).map(build => {
         const had = installed[build].files;
         const changed = Object.keys(next).filter(n => had[n] !== next[n]).sort();

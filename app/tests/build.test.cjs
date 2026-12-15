@@ -2,6 +2,8 @@
 const assert = require('assert').strict;
 const build = require('../build.cjs');
 const info = require('../service/package-info.js');
+const previousProfile = process.env.VETRO_TIZEN55;
+delete process.env.VETRO_TIZEN55;
 const files = build.collectFiles(); const names = files.map(file => decodeURIComponent(file.uri));
 assert.ok(names.includes('service/platform.js'));
 for (const [name, source] of [['LICENSE','../../LICENSE'], ['THIRD_PARTY_NOTICES.md','../../THIRD_PARTY_NOTICES.md'], ['notices/LICENSE-phosphor.txt','../../dock/tools/glyphs/LICENSE-phosphor.txt']]) {
@@ -12,6 +14,7 @@ const dockRes = names.filter(name => name.startsWith('native/dock/res/'));
     base => assert.ok(dockRes.includes('native/dock/res/' + base + '.png'), 'dock image packaged: ' + base));
 assert.ok(dockRes.includes('native/dock/res/inputs.tsv'));
 assert.ok(dockRes.every(name => /\.(png|tsv)$/.test(name)), 'only images and the inputs list are packaged from dock/res');
+assert.ok(!names.some(name => name.startsWith('native/t55/') || name.startsWith('native/tizen55/')), 'stock leaves TU7000-specific runtime files out of the update budget');
 // The tuner ships its own glass pictures and the two files of the build, never Samsung's TV client DLL.
 const tunerRes = names.filter(name => name.startsWith('native/tuner/res/'));
 ['veil_corner', 'progress', 'bar', 'hatch'].forEach(base => assert.ok(tunerRes.includes('native/tuner/res/' + base + '.png'), 'tuner image packaged: ' + base));
@@ -27,7 +30,7 @@ assert.ok(!names.some(name => /Tizen\.TV\.Broadcast\.TVService/i.test(name)), "S
 assert.deepEqual(names.filter(name => !name.startsWith('native/dock/res/') && !name.startsWith('native/tuner/res/')).sort(), [
     'LICENSE', 'THIRD_PARTY_NOTICES.md', 'notices/LICENSE-phosphor.txt',
     'config.xml', 'icon.png', 'index.html', 'native/TvState.dll', 'native/TvState.runtimeconfig.json', 'service/tv-state.js', 'service/volume-keys.js', 'service/key-routing.js', 'service/input-sources.js',
-    'native/dock/tvlauncher-dotnet.dll', 'native/dock/tvlauncher-dotnet.runtimeconfig.json', 'service/dock.js', 'service/dock-catalog.js',
+    'native/dock/tvlauncher-dotnet.dll', 'native/dock/tvlauncher-dotnet.runtimeconfig.json', 'native/dock/tvlauncher-dotnet.deps.json', 'service/dock.js', 'service/dock-catalog.js', 'service/dock-runtime.js',
     'native/tuner/vetro-tuner.dll', 'native/tuner/vetro-tuner.runtimeconfig.json', 'service/tuner.js', 'service/plugin-tuner.js', 'service/tuner-page.js', 'service/vetro-ui.js', 'service/osd-page.js',
     'service/auth.js', 'service/build-info.js', 'service/blocklist.js', 'service/exec-error.js', 'service/factory-apps.js', 'service/device-info.js', 'service/component-facts.js', 'service/about-photo.js','service/app-catalog.js', 'service/app-facts.js', 'service/app-groups.js','service/app-registry.js', 'service/atomic-file.js', 'service/dashboard.js', 'service/physical-input.js', 'service/presence.js', 'service/apps.js', 'service/component-actions.js','service/control.js',     'service/debloat.js', 'service/diagnostic-report.js', 'service/hbbtv.js','service/home-order.js','service/home-cleanup.js','service/registry-version.js','service/local-dns.js','service/menu-settings.js','service/main.js',
     'service/mqtt-bridge.js', 'service/mqtt.js', 'service/compat.js', 'service/package-info.js', 'service/performance-mode.js',
@@ -76,6 +79,54 @@ try {
         assert.throws(() => build.collectFiles(), /VETRO_PORT/, 'refused: ' + bad);
     });
 } finally { delete process.env.VETRO_PORT; }
+// The default is byte-for-byte the stock runtime module. Only the explicit TU7000/Tizen 5.5
+// build injects its profile; unrelated build metadata and the other service files stay unchanged.
+const vm = require('vm');
+function runtimeOf(list) {
+    const context = {module: {exports: {}}};
+    vm.runInNewContext(text(list, 'service/dock-runtime.js'), context);
+    return context.module.exports;
+}
+const stockRuntime = runtimeOf(files);
+assert.equal(stockRuntime.tizen55, false);
+assert.equal(stockRuntime.profile.homeCode, 63);
+assert.equal(stockRuntime.profile.homeToken, null);
+assert.equal(runtimeOf(build.collectFiles()).tizen55, false, 'VETRO_PORT alone does not select Tizen 5.5');
+process.env.VETRO_TIZEN55 = '1';
+try {
+    const tizenFiles = build.collectFiles(), tizenNames = tizenFiles.map(f => decodeURIComponent(f.uri));
+    ['native/t55/TS.dll', 'native/t55/TvState.runtimeconfig.json', 'native/t55/RM.dll', 'native/t55/CI.dll'].forEach(name => {
+        assert.ok(tizenNames.includes(name), 'TU7000 runtime file packaged only in its own build: ' + name);
+    });
+    const profile = runtimeOf(tizenFiles).profile;
+    assert.equal(profile.name, 'tizen55');
+    assert.equal(profile.tizen55, true, 'the plugin applies the TU7000 SMACK rules');
+    assert.equal(profile.host, '/usr/bin/dotnet-launcher --standalone');
+    assert.equal(profile.helperHost, '/usr/bin/dotnet-launcher --standalone');
+    assert.equal(profile.absoluteDll, true);
+    assert.equal(profile.aulAppId, 'vetrotvapp', 'the package identity used by the TU7000 signed host');
+    assert.equal(profile.homeCode, 188);
+    assert.equal(profile.homeToken, '188');
+    assert.equal(profile.home, '/opt/usr/apps/vetrotvapp/shared/vetro');
+    assert.equal(profile.share, '/opt/usr/apps/vetrotvapp/shared/vetro');
+    assert.equal(profile.pidFile, '/opt/usr/apps/vetrotvapp/shared/vetro/tvlauncher.pid');
+    assert.equal(profile.fifo, '/opt/usr/apps/vetrotvapp/shared/vetro/tvlauncher.fifo');
+    assert.equal(profile.claimFile, '/opt/usr/apps/vetrotvapp/shared/vetro/tvlauncher.homeclaim');
+    assert.equal(tizenFiles.find(f => decodeURIComponent(f.uri) === 'service/dock.js').data.toString(), text(files, 'service/dock.js'), 'the dock code itself is shared');
+    assert.ok(text(tizenFiles, 'service/main.js').includes('home:live'), 'a live launcher intercepts Info even with volume and 123 off');
+    assert.ok(!text(files, 'service/main.js').includes('home:live'), 'stock main.js is unchanged');
+    const unchanged = tizenFiles.filter(f => !['service/main.js', 'service/dock-runtime.js', 'service/build-info.js'].includes(decodeURIComponent(f.uri)) && !decodeURIComponent(f.uri).startsWith('native/t55/'));
+    unchanged.forEach(f => assert.ok(f.data.equals(files.find(x => x.uri === f.uri).data), 'only the profile and main are injected: ' + f.uri));
+} finally { delete process.env.VETRO_TIZEN55; }
+['0', ''].forEach(value => {
+    process.env.VETRO_TIZEN55 = value;
+    assert.equal(runtimeOf(build.collectFiles()).tizen55, false);
+    delete process.env.VETRO_TIZEN55;
+});
+process.env.VETRO_TIZEN55 = 'yes';
+try { assert.throws(() => build.collectFiles(), /VETRO_TIZEN55/); } finally { delete process.env.VETRO_TIZEN55; }
+assert.equal(runtimeOf(build.collectFiles()).tizen55, false, 'the ordinary build remains stock after a profile build');
+
 info.fromBuffer(build.zip(files)).then(result => {
-    assert.equal(result.packageId,'vetrotvapp'); console.log('PASS standalone package: app adapter only, valid WGT manifest');
+    assert.equal(result.packageId,'vetrotvapp'); console.log('PASS standalone package: app adapter only, valid WGT manifest and explicit Tizen 5.5 dock runtime profile');
 }).catch(error => {console.error(error);process.exitCode=1;});

@@ -18,7 +18,8 @@
 // never blocks even if the reader died a moment ago: these lines run on the root agent, and a write stuck on a pipe would hold up its
 // queue until the timeout (the TV has no `timeout` command).
 
-var DOCK_PID = '/home/owner/tvlauncher.pid', DOCK_FIFO = '/home/owner/tvlauncher.fifo', DOCK_CLAIM = '/home/owner/tvlauncher.homeclaim';
+var runtime = require('./dock-runtime.js').profile;
+var DOCK_PID = runtime.pidFile, DOCK_FIFO = runtime.fifo, DOCK_CLAIM = runtime.claimFile;
 var TUNER_PID = '/home/owner/vetro-tuner.pid', TUNER_PIPE = '/tmp/vetro-tuner.ctl';
 var TUNER_SHOWN = TUNER_PIPE + '.shown';
 

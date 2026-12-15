@@ -185,7 +185,8 @@ namespace Launcher.Core
             "/opt/share/webappservice/apps_icon/", "/opt/usr/apps/", "/usr/apps/",
             // Samsung's pictures of the devices it recognises on an input (consoles, boxes): an HDMI tile with Samsung's images (#297).
             "/usr/share/canalysis/Icon/",
-            "/opt/usr/home/owner/share/vetro-icon-"   // a picture the user uploaded for a tile of the row, in the dashboard (dock-catalog.js picturePath)
+            "/opt/usr/home/owner/share/vetro-icon-", // a picture uploaded for a tile (stock runtime)
+            "/opt/usr/apps/vetrotvapp/shared/vetro/vetro-icon-" // the TU7000 standalone host's accessible runtime
         };
 
         /// <summary>

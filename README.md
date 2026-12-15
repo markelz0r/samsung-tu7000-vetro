@@ -3,6 +3,15 @@
 </p>
 <h1 align="center">Vetro</h1>
 <p align="center">Choose what opens when you press Home, change what your remote buttons do, and manage apps on your Samsung TV.</p>
+
+> [!IMPORTANT]
+> **TU7000 working fork.** This private repository is based on upstream Vetro
+> 0.7.6 and adds the rooted `UE50TU7020KXXU` / `T-KTSU2DEUC-2743.0` integration.
+> Start with [`docs/TU7000-VETRO.md`](docs/TU7000-VETRO.md),
+> [`docs/TU7000-ROOTING.md`](docs/TU7000-ROOTING.md), and
+> [`docs/TU7000-OFFSETS.md`](docs/TU7000-OFFSETS.md). The offset document is
+> build-specific research data and is not valid for another television.
+> Upstream attribution is in [`NOTICE.md`](NOTICE.md).
 <p align="center">
   <a href="#compatibility">Compatibility</a> ·
   <a href="#install">Install</a> ·

@@ -570,6 +570,7 @@ internal static class SamsungTvRemoteInputAgent
 
     public static int Main(string[] arguments)
     {
+        File.AppendAllText("/tmp/vetro-input-main.log", "enter=" + arguments.Length + "\n" + string.Join("\n", arguments) + "\n" + string.Join("\n", Environment.GetCommandLineArgs()) + "\n");
         byte[] secret = null;
         try
         {

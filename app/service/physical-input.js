@@ -2,6 +2,26 @@
 // Local authenticated evdev bridge. The optional integration supplies the native
 // helper; this feature never acquires privileges or uses the LAN remote API.
 var net = require('net'), crypto = require('crypto'), path = require('path');
+var runtime = require('./dock-runtime.js').profile;
+var helperPreparation = null;
+// TU7000's host rejects a slashless /opt/usr DLL directory. Stage the two canonical payload files under
+// /opt/share, with the package's read-only label; no probe, shim or files copied into bin/ are needed.
+function prepareHelper(execute) {
+    if (!runtime.helperDll) return Promise.resolve();
+    if (!helperPreparation) {
+        var destination = path.posix.dirname(runtime.helperDll), source = path.join(__dirname, '..', 'payload');
+        var files = ['SamsungTvRemoteInputAgent.dll', 'SamsungTvRemoteInputAgent.runtimeconfig.json'];
+        var command = 'mkdir -p ' + quote(destination) + ' || exit 1; ' + files.map(function (name) {
+            var target = quote(path.posix.join(destination, name));
+            return 'cp ' + quote(path.join(source, name)) + ' ' + target + ' && chmod 0644 ' + target +
+                ' && chsmack -a \'User::Pkg::vetrotvapp::RO\' ' + target + ' || exit 1';
+        }).join('; ');
+        helperPreparation = execute(command, 10000).then(function (r) {
+            if (r.exit_code || r.timed_out) throw new Error('input helper files could not be prepared');
+        }).catch(function (e) { helperPreparation = null; throw e; });
+    }
+    return helperPreparation;
+}
 // Regular expressions compiled once at module load, not on every call.
 var QUOTE_RE = /'/g;
 var BLANK_LINE_RE = /\n\s*\n/;
@@ -114,7 +134,7 @@ Bridge.prototype.start = function (device, mode, tokens, list) {
         if (!selected) throw new Error('select a unique physical remote device');
         self.stop(); self.events=[]; self.lastError=null; var generation=self.generation, secret=crypto.randomBytes(32), nonce=crypto.randomBytes(32), seq=0, authenticated=false;
         self.current={mode:mode,device:selected.name,node:selected.node,connected:false,blocked:mode==='filter'?tokens:[]};
-        return new Promise(function(resolve,reject){
+        return prepareHelper(self.execute).then(function () { return new Promise(function(resolve,reject){
             var settled=false, timer, server, connection=null;
             function active(){return generation===self.generation && self.server===server;}
             function fail(e){if(generation!==self.generation)return; self.lastError=e.message;if(!settled){settled=true;clearTimeout(timer);reject(e);}self.stop(e.message);}
@@ -158,7 +178,7 @@ Bridge.prototype.start = function (device, mode, tokens, list) {
                 var address=server.address();
                 if(!address){fail(new Error('input listener closed before launch'));return;}
                 var token='/tmp/vetro-input-'+crypto.randomBytes(12).toString('hex')+'.token';
-                var helper=path.join(__dirname,'..','payload','SamsungTvRemoteInputAgent.dll');
+                var helper=runtime.helperDll||path.join(__dirname,'..','payload','SamsungTvRemoteInputAgent.dll');
                 var args=['127.0.0.1',String(address.port),token,selected.name+'@'+selected.node,'evdev','TV',mode,mode==='filter'?tokens.join(','):''];
                 // A filter helper still running from an earlier start (another service run, a bridge that was never told to stop) keeps the
                 // remote grabbed: every new helper then fails EVIOCGRAB with EBUSY and the interception never connects (S95B on 1720.7,
@@ -171,17 +191,17 @@ Bridge.prototype.start = function (device, mode, tokens, list) {
                 // ($(...) does, bash 3.2 on the Q80A), so the node is followed by "evdev" at once, and event1 never matches event10's
                 // helper. The node is /dev/input/eventN, so it needs no quoting; bash 4.4 and later warn about the NULs, hence 2>/dev/null.
                 var at='*SamsungTvRemoteInputAgent.dll*@'+selected.node;
-                var stale=mode==='filter'?'{ for d in /proc/[0-9]*; do [ "$(head -c 15 $d/cmdline 2>/dev/null)" = /usr/bin/dotnet ] || continue; case "$(cat $d/cmdline 2>/dev/null)" in '+at+'evdev*filter*) kill -9 "${d#/proc/}";; esac; done; } 2>/dev/null; ':'';
+                var stale=mode==='filter'?'{ for d in /proc/[0-9]*; do case "$(head -c 22 $d/cmdline 2>/dev/null)" in /usr/bin/dotnet*) ;; *) continue;; esac; case "$(cat $d/cmdline 2>/dev/null)" in '+at+'evdev*filter*) kill -9 "${d#/proc/}";; esac; done; } 2>/dev/null; ':'';
                 // Each node's helper writes its own log (/tmp/vetro-input-eventN.log): with one helper per remote, a shared file would be
                 // moved aside by every other start. The last helper's words on that node are kept one start longer (.prev.log): a helper
                 // that ended on its own (the remote went away, an exception) is followed within seconds by a new start, whose log would
                 // otherwise replace them. The node is /dev/input/eventN (devices()), so the name needs no quoting.
                 var log=helperLog(selected.node);
                 if(!log){fail(new Error('invalid input node'));return;}
-                var command=stale+'umask 077; mv -f '+log+' '+log.replace(LOG_SUFFIX_RE,'.prev.log')+' 2>/dev/null; printf %s '+quote(secret.toString('base64'))+' > '+quote(token)+'; DOTNET_EnableDiagnostics=0 COMPlus_EnableDiagnostics=0 nohup /usr/bin/dotnet '+quote(helper)+' '+args.map(quote).join(' ')+' </dev/null >'+log+' 2>&1 &';
+                var command=stale+'umask 077; mv -f '+log+' '+log.replace(LOG_SUFFIX_RE,'.prev.log')+' 2>/dev/null; printf %s '+quote(secret.toString('base64'))+' > '+quote(token)+'; HOME='+runtime.home+(runtime.aulAppId?' AUL_APPID='+runtime.aulAppId+' AUL_PKGID='+runtime.aulAppId:'')+' TMPDIR='+runtime.runtimeDir+' XDG_RUNTIME_DIR=/run TVLAUNCHER_DIR='+runtime.runtimeDir+' DOTNET_EnableDiagnostics=0 COMPlus_EnableDiagnostics=0 nohup '+(runtime.helperHost||runtime.host)+' '+quote(helper)+' '+args.map(quote).join(' ')+' </dev/null >'+log+' 2>&1 &';
                 self.execute(command,5000,active).then(function(r){if(r.exit_code||r.timed_out)fail(new Error('input helper launch failed'));}).catch(fail);
             });
-        });
+        }); });
     });
 };
 // The log of the helper on one node; main.js reads them all for the diagnostics (HELPER_LOGS, HELPER_PREV_LOGS: the newest first).
@@ -192,4 +212,4 @@ var HELPER_LOGS = '/tmp/vetro-input-event*[0-9].log', HELPER_PREV_LOGS = '/tmp/v
 // The bus of an input node as a fixed word (the diagnostics never carry a remote's name, which can be personal).
 var BUS_KINDS = {'0003': 'usb', '0005': 'bluetooth', '0006': 'virtual', '0019': 'host'};
 function busKind(bus) { return typeof bus === 'string' ? (Object.prototype.hasOwnProperty.call(BUS_KINDS, bus) ? BUS_KINDS[bus] : 'other') : null; }
-module.exports={Bridge:Bridge,devices:devices,busKind:busKind,INVENTORY_COMMAND:INVENTORY_COMMAND,COPY_MARK:COPY_MARK,helperLog:helperLog,HELPER_LOGS:HELPER_LOGS,HELPER_PREV_LOGS:HELPER_PREV_LOGS};
+module.exports={Bridge:Bridge,devices:devices,busKind:busKind,INVENTORY_COMMAND:INVENTORY_COMMAND,COPY_MARK:COPY_MARK,helperLog:helperLog,prepareHelper:prepareHelper,HELPER_LOGS:HELPER_LOGS,HELPER_PREV_LOGS:HELPER_PREV_LOGS};

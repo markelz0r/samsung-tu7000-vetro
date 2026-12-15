@@ -21,15 +21,16 @@ var fs = require('fs');
 var os = require('os');
 var path = require('path');
 var atomicFile = require('./atomic-file.js');
+var runtime = require('./dock-runtime.js').profile;
 // Regular expressions compiled once at module load, not on every call.
 var QUOTE_RE = /'/g;
 var PROBE_TUNER_RE = /^tuner=(\d+)$/m;
 var PROBE_FLAG_RE = /^(client|tvs|dotnet|viewer)=([01])$/gm;       // stateful: reset lastIndex before each use
 var LOG_SPLIT = 'log:\n';
 
-var SHARE = '/opt/usr/home/owner/share';
+var SHARE = runtime.share;
 var STATE_FILE = SHARE + '/vetro-tuner.json';
-var RUN_DIR = '/home/owner';                          // the tuner's own pid and log, next to the launcher's
+var RUN_DIR = runtime.runtimeDir;                     // the tuner's own pid and log, next to the launcher's
 var PID_FILE = RUN_DIR + '/vetro-tuner.pid';
 var LOG_FILE = RUN_DIR + '/vetro-tuner.log';
 var CONTROL = '/tmp/vetro-tuner.ctl';                 // the pipe a resident tuner listens on (created by the tuner, mode 0666)
@@ -147,7 +148,7 @@ Tuner.prototype.probe = function () {
         'if [ -n "$p" ] && tr "\\0" " " < /proc/$p/cmdline 2>/dev/null | grep -q ' + DLL + '; then echo "tuner=$p"; else echo "tuner="; fi',
         'if ls ' + CLIENT_GLOB + ' >/dev/null 2>&1' + CLIENT_FIXED.map(function (f) { return ' || [ -e ' + f + ' ]'; }).join('') + '; then echo client=1; else echo client=0; fi',
         'if pidof tvs-daemon >/dev/null 2>&1; then echo tvs=1; else echo tvs=0; fi',
-        'if [ -x /usr/bin/dotnet ]; then echo dotnet=1; else echo dotnet=0; fi',
+        'if [ -x ' + runtime.host.split(' ')[0] + ' ]; then echo dotnet=1; else echo dotnet=0; fi',
         'if [ -e /usr/apps/' + TARGET_APP + ' ]; then echo viewer=1; else echo viewer=0; fi',
         // The version folders of Samsung's client, for the diagnostic report (which versions exist on which firmware is not known yet).
         'echo "clientver=$(ls ' + CLIENT_ROOT + ' 2>/dev/null | tr "\\n" ",")"',
@@ -238,16 +239,17 @@ Tuner.prototype.status = function () {
 // or refuses, the old detached start is used. Never in this line: --seconds (auto exit), --hold, --backdrop (test options).
 // quiet: this start replaces a tuner that was running (an update, another build), so its Banner does not come up by itself.
 Tuner.prototype.startScript = function (quiet) {
-    var env = 'HOME=/home/owner XDG_RUNTIME_DIR=/run WAYLAND_DISPLAY=wayland-0 DOTNET_EnableDiagnostics=0 COMPlus_EnableDiagnostics=0';
+    var env = 'HOME=' + runtime.home + ' XDG_RUNTIME_DIR=/run WAYLAND_DISPLAY=wayland-0' +
+        (runtime.aulAppId ? ' AUL_APPID=' + runtime.aulAppId : '') + ' DOTNET_EnableDiagnostics=0 COMPlus_EnableDiagnostics=0';
     var state = this.readState();
-    var args = DLL + ' --resident --notif --control ' + CONTROL + ' --log ' + LOG_FILE + ' --pid-file ' + PID_FILE +
+    var args = (runtime.absoluteDll ? q(path.posix.join(this.dir, DLL)) : DLL) + ' --resident --notif --control ' + CONTROL + ' --log ' + LOG_FILE + ' --pid-file ' + PID_FILE +
         ' --takeover ' + TARGET_APP + ' --features ' + q(this.featuresFile) + (quiet ? ' --quiet' : '');
     return [
         this.stopLines(),
         'cd ' + q(this.dir),
         'systemd-run --unit=' + UNIT + ' --collect -p WorkingDirectory=' + q(this.dir) + ' -p KillSignal=SIGKILL -p StandardOutput=null -p StandardError=null ' +
-            '/usr/bin/env ' + env + ' /usr/bin/dotnet ' + args + ' >/dev/null 2>&1 || ' +
-        '{ ' + env + ' setsid nohup /usr/bin/dotnet ' + args + ' </dev/null >/dev/null 2>&1 & }',
+            '/usr/bin/env ' + env + ' ' + runtime.host + ' ' + args + ' >/dev/null 2>&1 || ' +
+        '{ ' + env + ' setsid nohup ' + runtime.host + ' ' + args + ' </dev/null >/dev/null 2>&1 & }',
         'echo started'
     ].join('\n');
 };

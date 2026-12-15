@@ -1,0 +1,11 @@
+# Optional TU7000 dotnet-launcher traversal for the root (_) label.
+# A stock Tizen 5.5 rule gives _ User::Home t only. dotnet-launcher also needs
+# to traverse app directories on behalf of the package's AUL identity.
+# Bundled documentation of the rules installed by plugin-launcher.js.
+rules='_ User::Home wx
+_ User::Pkg::vetrotvapp::RO rx'
+L=/sys/fs/smackfs/load2
+echo "$rules" >"$L"
+echo "$rules" | while IFS= read -r rule; do
+    grep -qxF "$rule" "$L" || exit 1
+done

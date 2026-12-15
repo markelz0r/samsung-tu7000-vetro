@@ -28,6 +28,7 @@
 
 // ?slug=... read straight from the query string: the one parameter does not need a URL parser.
 var homeCleanup = require('./home-cleanup.js');
+var path = require('path');
 
 var SLUG_QUERY_RE = /[?&]slug=([^&#]*)/;
 var PLUGIN_QUERY_RE = /[?&]plugin=([^&#]*)/, ROW_QUERY_RE = /[?&]row=([^&#]*)/, ID_QUERY_RE = /[?&]id=([^&#]*)/, KEY_QUERY_RE = /[?&]key=([^&#]*)/;
@@ -63,6 +64,7 @@ function roundTicks(streak) { return streak < SLOW_AFTER ? ROUND_TICKS : streak 
 function definition(dock, options) {
     var tickMs = options && options.tickMs || TICK_MS;
     var timers = options && options.timers || {setInterval: function (f, ms) { return setInterval(f, ms); }, clearInterval: function (t) { clearInterval(t); }};
+    var runtime = require('./dock-runtime.js').profile;
     return {
         id: 'launcher',
         name: 'Launcher',
@@ -75,6 +77,19 @@ function definition(dock, options) {
         create: function (ctx) {
             var vetro = ctx.vetro, timer = null, agentWas = false, hadAgent = false, ticks = 0, streak = 0, seenChanges = dock.changes;
 
+            var smackPrepared = false;
+            // The launcher plugin is bundled only into the TU7000's tizen55 package.
+            // Existing per-app stock rules don't need this root-host exception.
+            function prepareTizen55Traversal() {
+                if (!runtime.tizen55 || smackPrepared) return Promise.resolve();
+                return dock.execute("rules='_ User::Home wx\n_ User::Pkg::vetrotvapp::RO rx';L=/sys/fs/smackfs/load2;" +
+                    "echo \"$rules\" >\"$L\";echo \"$rules\" | while IFS= read -r rule; do grep -qxF \"$rule\" \"$L\" || exit 1; done", 5000)
+                    .then(function (r) {
+                        if (r.exit_code || r.timed_out) throw new Error('dotnet-launcher SMACK traversal/package reads could not be enabled');
+                        smackPrepared = true;
+                        return dock.execute('mkdir -p ' + runtime.share + '; chmod 0777 ' + runtime.share + "; chsmack -a '*' " + runtime.share + ' 2>/dev/null || true', 5000);
+                    });
+            }
             function tick() {
                 var up = !!vetro.agentConnected(), edge = up && !agentWas;
                 if (edge) {
@@ -85,7 +100,7 @@ function definition(dock, options) {
                 if (edge || dock.changes !== seenChanges) { seenChanges = dock.changes; streak = 0; }
                 if (edge || ++ticks >= roundTicks(streak)) {
                     ticks = 0;
-                    Promise.resolve(dock.supervise(up)).then(function (result) { streak = result === 'running' ? streak + 1 : 0; },
+                    Promise.resolve(prepareTizen55Traversal()).then(function () { return dock.supervise(up); }).then(function (result) { streak = result === 'running' ? streak + 1 : 0; },
                         function () { streak = 0; /* the next round tries again */ });
                 }
             }
@@ -103,7 +118,7 @@ function definition(dock, options) {
             }
 
             function action(p) {
-                if (p.action === 'enable') return dock.enable();
+                if (p.action === 'enable') return prepareTizen55Traversal().then(function () { return dock.enable(); });
                 if (p.action === 'disable') return dock.disable();
                 if (p.action === 'refresh') return rebuild();
                 if (p.action === 'fixTizenTube') return dock.setFixTizenTube(p.on);

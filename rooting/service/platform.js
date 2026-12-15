@@ -8,6 +8,7 @@ var checkTarget = require('./root-preflight.js').checkTarget;
 var createPreflightRunner = require('./root-preflight-capture.js').createRunner;
 var tarGz = require('./tar.js').tarGz;
 var RootAgentServer = require('./root-agent.js').RootAgentServer;
+var Tiz0wnQueueAgent = require('./tiz0wn-agent.js').Tiz0wnQueueAgent;
 var TunnelServer = require('./sdb-tunnel.js').TunnelServer;
 var retryPolicy = require('./retry-policy.js');
 var vddebugmenu = require('./vddebugmenu.js');
@@ -93,6 +94,9 @@ function detectRootBackend() {
     if (process.env.VETRO_ROOT_BACKEND === 'sdb-archive') {
         return {backend: 'sdb-archive', source: 'environment', platformVersion: null};
     }
+    if (process.env.VETRO_ROOT_BACKEND === 'tiz0wn-queue') {
+        return {backend: 'tiz0wn-queue', source: 'environment', platformVersion: null};
+    }
     var version = storedPlatformVersion();
     var backend = backendForPlatformVersion(version);
     if (backend) return {backend: backend, source: 'stored-probe', platformVersion: version};
@@ -104,6 +108,12 @@ function detectRootBackend() {
 
 var BACKEND_DETECTION = detectRootBackend();
 var ROOT_BACKEND = BACKEND_DETECTION.backend;
+var generatedSettings = null;
+try { generatedSettings = require('./vetro-local.js'); } catch (e) { if (e.code !== 'MODULE_NOT_FOUND') throw e; }
+if (generatedSettings && generatedSettings.rootBackend === 'tiz0wn-queue') {
+    ROOT_BACKEND = 'tiz0wn-queue';
+    BACKEND_DETECTION = {backend: ROOT_BACKEND, source: 'package-profile', platformVersion: null};
+}
 
 var state = {
     when: new Date().toISOString(),
@@ -516,7 +526,8 @@ function startAgent(resetFallback) {
     state.rooting = { backend: ROOT_BACKEND, phase: 'preparing', failure: null };
     bootstrapLog('service-start', 'backend=' + ROOT_BACKEND + ' agentPort=' + VDDEBUG_AGENT_PORT);
     bootstrapStep('service', 'started', 'pid=' + process.pid + ' node=' + process.version);
-    var server = new RootAgentServer({
+    var AgentServer = ROOT_BACKEND === 'tiz0wn-queue' ? Tiz0wnQueueAgent : RootAgentServer;
+    var server = new AgentServer({
         port: ROOT_BACKEND === 'vddebugmenu' ? VDDEBUG_AGENT_PORT : 0,
         secret: secret,
         onConnect: function (conn) {
@@ -547,6 +558,8 @@ function startAgent(resetFallback) {
                 gid: conn.identity.gid,
                 cap_eff: conn.identity.cap_eff,
                 smack: conn.identity.smack,
+                euid: conn.identity.euid,
+                egid: conn.identity.egid,
                 at: Date.now()
             };
             pushAttempt({ t: Date.now(), phase: 'agent-connected', output: 'uid=' + conn.identity.uid + ' cap=' + conn.identity.cap_eff });
@@ -578,7 +591,10 @@ function startAgent(resetFallback) {
             if (launchClient) { try { sdb.close(launchClient); } catch (e) {} launchClient = null; }
             persist();
             notifyAgent(false);
-            scheduleRelaunch();
+            if (ROOT_BACKEND === 'tiz0wn-queue') {
+                rootPhase('agent-callback');
+                server.reconnect();
+            } else scheduleRelaunch();
         }
     });
     agentServer = server;
@@ -618,14 +634,17 @@ function startAgent(resetFallback) {
                 }
                 return;
             }
-            if (typeof crypto.generateKeyPairSync !== 'function') prepareForRuntime(port);
+            if (ROOT_BACKEND !== 'tiz0wn-queue' && typeof crypto.generateKeyPairSync !== 'function') prepareForRuntime(port);
             relaunch();
         });
     });
 }
 
 function setRootBackend(backend, platformVersion, source) {
-    if (backend !== 'vddebugmenu' && backend !== 'sdb-archive') return false;
+    if (backend !== 'vddebugmenu' && backend !== 'sdb-archive' && backend !== 'tiz0wn-queue') return false;
+    // The direct queue is explicit: a late stock-platform probe must not silently
+    // replace an external root path selected by the operator.
+    if (ROOT_BACKEND === 'tiz0wn-queue' && source === undefined && backend !== 'tiz0wn-queue') return false;
     if (ROOT_BACKEND === backend) return false;
     ROOT_BACKEND = backend;
     state.rootBackendDetection = {backend: backend, source: source || 'widget-platform-capability', platformVersion: platformVersion || null};
@@ -685,6 +704,18 @@ function scheduleRelaunch() {
 
 function relaunch() {
     if (launching || agentConnected || !agentServer || !state.running || state.unsupported) return;
+    // The external queue is already provisioned: no SDB connection, RSA archive,
+    // .NET payload or token is needed, including on Node 4.4.
+    if (ROOT_BACKEND === 'tiz0wn-queue') {
+        state.prepared = true;
+        state.preparedRuntime = 'external';
+        delete state.prepareError;
+        state.staging = {backend: 'tiz0wn-queue', root: '/opt/usr/share/tvroot'};
+        rootPhase('agent-callback');
+        bootstrapStep('preparation', 'ok', 'existing tiz0wn queue; SDB and archive preparation bypassed');
+        agentServer.reconnect();
+        return;
+    }
     launching = true;
     clearCallbackTimer();
     rootPhase('preparing');
@@ -964,6 +995,12 @@ function stop() {
     state.agent = {connected: false};
 }
 function install(packageId, wgtPath) {
+    if (ROOT_BACKEND === 'tiz0wn-queue') {
+        var unavailable = new Error('install is unavailable through the direct tiz0wn queue; use the host installation channel');
+        unavailable.code = 'platformUnsupported';
+        unavailable.submitted = false;
+        return Promise.reject(unavailable);
+    }
     if (!/^[A-Za-z0-9_.-]{1,128}$/.test(packageId) || !/^\/[A-Za-z0-9_./-]+\.wgt$/.test(wgtPath) || /\/\.\.\//.test(wgtPath)) {
         return Promise.reject(new Error('invalid package ID or WGT path'));
     }

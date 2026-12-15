@@ -1,6 +1,7 @@
 'use strict';
 var path = require('path');
 var control = require('./control.js');
+var runtime = require('./dock-runtime.js').profile;
 var tvState = require('./tv-state.js');
 var SOURCE_HELPER = path.join(__dirname, '..', 'native', 'dock', 'tvlauncher-dotnet.dll');
 
@@ -237,7 +238,8 @@ function command(item) {
     var n = String(item.sourceType);
     // Use the same app-control API as the launcher. This one-shot mode runs
     // before the dock's instance lock or window setup and works with the dock off.
-    return 'HOME=/home/owner XDG_RUNTIME_DIR=/run DOTNET_EnableDiagnostics=0 COMPlus_EnableDiagnostics=0 /usr/bin/dotnet ' + q(SOURCE_HELPER) +
+    return 'HOME=' + runtime.home + ' XDG_RUNTIME_DIR=/run' + (runtime.aulAppId ? ' AUL_APPID=' + runtime.aulAppId : '') +
+        ' DOTNET_EnableDiagnostics=0 COMPlus_EnableDiagnostics=0 ' + runtime.host + ' ' + q(SOURCE_HELPER) +
         ' --switch-source ' + n + ' ' + q(item.label) + ' ' + q(item.sourceIcon);
 }
 function select(execute, type, options) {

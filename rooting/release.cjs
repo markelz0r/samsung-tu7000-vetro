@@ -37,6 +37,8 @@ const PACKAGE_ONLY = /^(?:config\.xml|LICENSE|THIRD_PARTY_NOTICES\.md|notices\/[
 
 function buildBundle(privatePem) {
     const info = {};
+    // collectFiles() applies the explicit tizen55 source profile. Include the
+    // generated backend module in updates too, not only in a Samsung package.
     const all = collectIntegration().map(f => ({ name: decodeURIComponent(f.uri), data: f.data }));
     const files = all.filter(f => updater.okPath(f.name));
     // A file that is neither shipped nor package-only would be left behind on every TV without a word: stop instead.
@@ -93,7 +95,8 @@ function checkReach(raw, publicPem) {
     require('./tests/fixtures/update-from-070/updater.js').verifyBundle(raw, publicPem);
     // The Update Vetro tile of the TV page downloads at most 8 MiB of bundle text (BUNDLE_MAX in 0.7.0's screen-controls.js).
     if (Buffer.byteLength(raw) > 8 * 1024 * 1024) throw new Error('The bundle is ' + Buffer.byteLength(raw) + ' bytes: the Update Vetro tile of 0.7.0 takes 8 MiB at most');
-    const from070 = size.measure(shipped, '0.7.0');
+    const delivered = JSON.parse(JSON.parse(raw).manifest).files;
+    const from070 = size.measure(shipped.filter(f => delivered[f.name]), '0.7.0');
     const over = from070.filter(r => r.margin <= 0);
     if (over.length) throw new Error('A TV on 0.7.0 could not apply this bundle: ' + over.map(r => r.changed + ' files, ' + r.bytes + ' bytes').join('; ') + ' (limit ' + size.LIMIT + '). Fewer changed files, or leave 0.7.0 behind too');
     lines.push('from 0.7.0: ' + from070.map(r => r.changed + ' files differ (' + r.existing + ' changed, ' + r.added + ' new), script ' + r.bytes + ' bytes, margin ' + r.margin).join('; '));

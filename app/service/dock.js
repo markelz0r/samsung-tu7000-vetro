@@ -22,6 +22,7 @@ var fs = require('fs');
 var os = require('os');
 var path = require('path');
 var catalog = require('./dock-catalog.js');
+var runtime = require('./dock-runtime.js').profile;
 var atomicFile = require('./atomic-file.js');
 var remap = require('./remap.js');
 // Regular expressions compiled once at module load, not on every call.
@@ -34,12 +35,12 @@ var TARGET_PANEL_RE = /^panel:/;
 var TARGET_SOURCE_RE = /^source:/;
 var SLUG_RE = /^[a-z0-9_-]{1,40}$/;
 
-var SHARE = '/opt/usr/home/owner/share';
+var SHARE = runtime.share;
 var STATE_FILE = SHARE + '/vetro-dock.json';
 var APPS_FILE = SHARE + '/vetro-dock-apps.tsv';
 var CUSTOM_APPS_FILE = SHARE + '/vetro-dock-custom.tsv';      // the one-line list of the headless custom mode
 var APP_ID_RE = /^[A-Za-z0-9_.-]{1,120}$/;
-var RUN_DIR = '/home/owner';                          // the dock's own pid, fifo and log
+var RUN_DIR = runtime.runtimeDir;                     // the dock's own pid, fifo and log
 var PID_FILE = RUN_DIR + '/tvlauncher.pid';
 var FIFO = RUN_DIR + '/tvlauncher.fifo';
 var LOG_FILE = RUN_DIR + '/tvlauncher.log';
@@ -56,7 +57,7 @@ var PREVIEW_UNIT = 'com.samsung.tv.preview-updater';
 var PREVIEW_OFF = 'systemctl stop --no-block ' + PREVIEW_UNIT + '.service >/dev/null 2>&1; app_launcher -k ' + PREVIEW_UNIT + ' >/dev/null 2>&1 || true';
 var PREVIEW_ON = 'systemctl start --no-block ' + PREVIEW_UNIT + '.service >/dev/null 2>&1 || true';
 var AUTORUN_KEY = 'db/menu/smart_hub/ontvsetting/auto_start';   // Samsung's "Autorun Smart Hub"
-var HOME_CODE = 63;                                   // Home on the forwarded remote Vetro creates
+var HOME_CODE = runtime.homeCode;                     // Home on the forwarded remote Vetro creates (Info 188 on the TU7000 profile)
 var START_WAIT_MS = 15000;
 var BOOT_WAIT_MS = 75000;                             // a start in the first minutes after a TV boot is slow
 var BOOT_WINDOW_S = 300;
@@ -580,10 +581,13 @@ Dock.prototype.cardsShown = function () {
 Dock.prototype.startScript = function () {
     // No .NET diagnostics IPC socket and thread, and no debugger thread, in the launcher (#278, #403): nothing attaches a debugger on a TV.
     // .NET Core 3.1 (Tizen 6.0 and 6.5) reads only COMPlus_EnableDiagnostics; .NET 6 and 8 (Tizen 9 and 10) read both spellings.
-    var env = 'HOME=/home/owner XDG_RUNTIME_DIR=/run WAYLAND_DISPLAY=wayland-0 TVLAUNCHER_ENGINE=egl TVLAUNCHER_DIR=' + RUN_DIR + ' DOTNET_EnableDiagnostics=0 COMPlus_EnableDiagnostics=0';
+    var env = 'HOME=' + runtime.home + (runtime.name === 'tizen55' ? ' TMPDIR=' + runtime.home : '') + ' XDG_RUNTIME_DIR=/run WAYLAND_DISPLAY=wayland-0 TVLAUNCHER_ENGINE=egl TVLAUNCHER_DIR=' + RUN_DIR +
+        (runtime.aulAppId ? ' AUL_APPID=' + runtime.aulAppId + ' AUL_PKGID=' + runtime.aulAppId : '') + ' DOTNET_EnableDiagnostics=0 COMPlus_EnableDiagnostics=0';
     var state = this.readState();
+    // The standalone Tizen 5.5 host needs an absolute DLL; stock keeps its original relative argument.
+    var assembly = runtime.runtimeDll ? q((runtime.runtimeDllPath || runtime.runtimeDir + '/') + DLL) : runtime.absoluteDll ? q(path.posix.join(this.dir, DLL)) : DLL;
     // Custom mode: headless. The one-line list only gives the process something to load; the window is never shown.
-    var args = DLL + ' --apps ' + q(state.customApp ? this.customAppsFile : this.appsFile) + ' --inputs ' + q(this.inputListPath()) +
+    var args = assembly + (runtime.name === 'tizen55' ? ' --dir ' + q(RUN_DIR) : '') + ' --apps ' + q(state.customApp ? this.customAppsFile : this.appsFile) + ' --inputs ' + q(this.inputListPath()) +
         (!state.customApp && fs.existsSync(this.allAppsFile) ? ' --all-apps ' + q(this.allAppsFile) : '') +
         // Claim the Home key at the compositor in both Vetro and custom launcher modes (#184), so Samsung's Home no longer
         // flashes or triggers its transition before the dock or custom Home app appears; the guard stays armed as fallback.
@@ -595,11 +599,19 @@ Dock.prototype.startScript = function () {
         (!state.customApp && this.cardsArg(state) ? ' --cards ' + this.cardsArg(state) : ' --no-tasks');
     return [
         this.stopLines(),
-        'rm -f ' + FIFO,
-        'cd ' + q(this.dir),
-        'systemd-run --unit=' + UNIT + ' --collect -p WorkingDirectory=' + q(this.dir) + ' -p KillSignal=SIGKILL -p Nice=-10 -p StandardOutput=null -p StandardError=null -p Restart=on-failure -p RestartSec=200ms ' +
-            '/usr/bin/env ' + env + ' /usr/bin/dotnet ' + args + ' >/dev/null 2>&1 || ' +
-        '{ ' + env + ' nice -n -10 setsid nohup /usr/bin/dotnet ' + args + ' </dev/null >/dev/null 2>&1 & }',
+        // Tizen 5.5's standalone host cannot write the service's private owner share. Root creates
+        // its share and labels it like /tmp, so the service can save catalogs and the dock its files.
+        (runtime.name === 'tizen55' ? 'mkdir -p ' + runtime.share + '; chmod 0777 ' + runtime.share + '; chsmack -a \'*\' ' + runtime.share + ' 2>/dev/null || true; ' : '') +
+            (runtime.runtimeDllPath || runtime.runtimeDll ? 'for f in ' + path.posix.join(this.dir, '*') + '; do [ -f "$f" ] && cp "$f" ' + q(runtime.runtimeDllPath || runtime.runtimeDir + '/') + '; done; ' : '') + 'rm -f ' + FIFO,
+        'cd ' + q(runtime.runtimeDll ? path.posix.join(this.dir, '..', '..') : this.dir),
+        // Tizen 5.5 has systemd 231: no --collect; service settings use --property, not -p.
+        'systemd-run --unit=' + UNIT + (runtime.name === 'tizen55' ? '' : ' --collect') + (runtime.name === 'tizen55' ? ' --property=' : ' -p ') + 'WorkingDirectory=' + q(this.dir) +
+            (runtime.name === 'tizen55' ? ' --property=' : ' -p ') + 'KillSignal=SIGKILL' + (runtime.name === 'tizen55' ? ' --property=' : ' -p ') + 'Nice=-10' +
+            (runtime.name === 'tizen55' ? ' --property=' : ' -p ') + 'StandardOutput=null' + (runtime.name === 'tizen55' ? ' --property=' : ' -p ') + 'StandardError=null' +
+            // This vendor systemd-run does not expose Restart (the supervisor still handles recovery).
+            (runtime.name === 'tizen55' ? ' ' : ' -p Restart=on-failure -p RestartSec=200ms ') +
+            '/usr/bin/env ' + env + ' ' + runtime.host + ' ' + args + ' >/dev/null 2>&1 || ' +
+        '{ ' + env + ' nice -n -10 setsid nohup ' + runtime.host + ' ' + args + ' </dev/null >/dev/null 2>&1 & }',
         PREVIEW_OFF,
         'echo started'
     ].join('\n');
@@ -1783,5 +1795,5 @@ Dock.prototype.checkCustomApp = function (appId) {
     }, function () { return null; });
 };
 
-module.exports = {MAX_TILES: MAX_TILES, MAX_LOOKS: MAX_LOOKS, checkPicture: checkPicture, cleanTiles: cleanTiles, cleanLooks: cleanLooks, HOME_PICTURE_SCRIPT: HOME_PICTURE_SCRIPT, HOME_ON_SCREEN_AWK: HOME_ON_SCREEN_AWK, idleHomeScript: idleHomeScript, parseAudio: parseAudio, rowAfter: rowAfter, cleanRow: cleanRow, Dock: Dock, runningCheck: runningCheck, parseCheck: parseCheck, STATE_FILE: STATE_FILE, APPS_FILE: APPS_FILE, CUSTOM_APPS_FILE: CUSTOM_APPS_FILE,
+module.exports = {HOST: runtime.host, RUNTIME: runtime, MAX_TILES: MAX_TILES, MAX_LOOKS: MAX_LOOKS, checkPicture: checkPicture, cleanTiles: cleanTiles, cleanLooks: cleanLooks, HOME_PICTURE_SCRIPT: HOME_PICTURE_SCRIPT, HOME_ON_SCREEN_AWK: HOME_ON_SCREEN_AWK, idleHomeScript: idleHomeScript, parseAudio: parseAudio, rowAfter: rowAfter, cleanRow: cleanRow, Dock: Dock, runningCheck: runningCheck, parseCheck: parseCheck, STATE_FILE: STATE_FILE, APPS_FILE: APPS_FILE, CUSTOM_APPS_FILE: CUSTOM_APPS_FILE,
     customCandidate: customCandidate, customAppCheck: customAppCheck, hexLabel: hexLabel, LOG_FILE: LOG_FILE, shardCardText: shardCardText, cleanCards: cleanCards};

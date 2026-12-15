@@ -13,6 +13,7 @@
 // - memory/org.tizen.tv-viewer/mute_status: the mute of the TV's own key. The audio API's mute stays false when the TV is
 //   muted that way (dock/src/Native/Sound.cs); tv-viewer (6.0) and volume-app (6.5, 9) keep it here;
 // - file/private/sound/volume/MasterMuteOn: the audio library's own mute, for a mute set through the API.
+var runtime = require('./dock-runtime.js').profile;
 // A fifth read gives the power state: memory/pm/state is deviced's own state (1 picture on, 2 dimmed, 3 picture off: the
 // Q80A read 1 and 3 around Picture Off, 2026-11-19), the same key the input helper reads. Home Assistant gets On or Standby.
 // Fallback, when none of those can be read (no buxton2ctl): native/TvState.dll, a dotnet process each time (about 120 ms on
@@ -274,7 +275,10 @@ Store.prototype.read = function () {
     if (this.pending) return this.pending;
     var self = this;
     var file = path.join(__dirname, '..', 'native', 'TvState.dll');
-    var native = 'DOTNET_EnableDiagnostics=0 COMPlus_EnableDiagnostics=0 /usr/bin/dotnet ' + "'" + file.replace(QUOTE_RE, "'\\''") + "'";
+    var nativeFile = runtime.tizen55 ? path.join(__dirname, '..', 'native', 'tizen55', 'TvState.dll') : file;
+    var configFile = '';
+    var native = 'HOME=' + runtime.home + (runtime.aulAppId ? ' AUL_APPID=' + runtime.aulAppId : '') + ' ' + configFile +
+        'DOTNET_EnableDiagnostics=0 COMPlus_EnableDiagnostics=0 ' + runtime.host + ' ' + "'" + nativeFile.replace(QUOTE_RE, "'\\''") + "'";
     function viaDll() {
         return self.execute(native, 8000).then(function (r) {
             if (r.exit_code || r.timed_out) throw Error('TV audio/source state unavailable');

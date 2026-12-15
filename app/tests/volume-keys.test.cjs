@@ -227,5 +227,25 @@ const {Dock} = require('../service/dock.js');
     await rm.event({code: 66, action: 'up', decision: 'blocked'});
     await new Promise(r => setTimeout(r, 500));
     assert.deepEqual(m, ['volmute\n'], 'mute is one change per press');
+    // Tizen 5.5: a namespace-missing direct FIFO would otherwise repeat the root-queue round trip on every volume press.
+    const t55File = path.join(tmp, 'dock-runtime.js');
+    fs.writeFileSync(t55File, fs.readFileSync(path.join(__dirname, '..', 'service', 'dock-runtime.js'), 'utf8').replace('var TIZEN_55 = false;', 'var TIZEN_55 = true;'));
+    const runtimePath = require.resolve('../service/dock-runtime.js'), volumePath = require.resolve('../service/volume-keys.js');
+    delete require.cache[volumePath];
+    require.cache[runtimePath] = {id: t55File, filename: t55File, loaded: true, exports: require(t55File)};
+    const t55 = require('../service/volume-keys.js');
+    const t55State = {refused: false};
+    const t55Calls = [], t55Routes = [];
+    const t55Opts = {write: gone, relay: async w => { t55Calls.push(w); }, reinject: () => {}, route: (h, e) => t55Routes.push([h, e]), state: t55State};
+    assert.equal(await t55.handle(down, t55Opts), 'agent');
+    assert.equal(await t55.handle(down, t55Opts), 'agent');
+    assert.deepEqual(t55Calls, ['volup', 'volup']);
+    assert.equal(t55State.refused, true, 'the namespace answer persists for the service run');
+    assert.deepEqual(t55Routes, [['agent', 'ENOENT'], ['agent', 'ENOENT']]);
+    const t55Back = [];
+    await t55.handle(down, Object.assign({}, t55Opts, {relay: async () => { throw new Error('launcher not reading'); }, reinject: k => t55Back.push(k)}));
+    assert.deepEqual(t55Back, ['XF86AudioRaiseVolume'], 'the Samsung fallback remains once the launcher is not reading');
+    delete require.cache[runtimePath]; delete require.cache[volumePath]; require(volumePath);
+
     console.log('volume-keys ok');
 })().catch(e => { console.error(e); process.exit(1); });

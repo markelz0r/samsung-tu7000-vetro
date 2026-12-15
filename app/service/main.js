@@ -483,7 +483,9 @@ function downloadDiagnostics(res, withComponents) {
         // "name|value", every value cut down to a number, a yes/no or a fixed word by the report (diagnostic-report.js FIRMWARE). No paths, names
         // or text of the user's: the app in front is reported as a kind (Samsung's Home, live TV, Vetro, another app).
         firmware: later(function () {
-            var tvStateFile = path.join(__dirname, '..', 'native', 'TvState.dll').split("'").join("'\\''");
+            var tvRuntime = dockModule.RUNTIME;
+            var tvStateFile = path.join(__dirname, '..', 'native', tvRuntime.tizen55 ? 't55/TS.dll' : 'TvState.dll').split("'").join("'\\''");
+            var tvNativeEnv = 'HOME=' + tvRuntime.home + (tvRuntime.aulAppId ? ' AUL_APPID=' + tvRuntime.aulAppId : '') + ' ';
             var v = function (k) { return '$(vconftool get ' + k + ' 2>/dev/null | sed -n "s/.*value = \\(.*\\) (.*)$/\\1/p" | head -n 1)'; };
             var has = function (p) { return '$([ -e ' + p + ' ] && echo 1 || echo 0)'; };
             var lines = [
@@ -493,7 +495,7 @@ function downloadDiagnostics(res, withComponents) {
                 'front|' + v('memory/appfw/current_fullscreen_appid'), 'homeShown|' + v('memory/avoc/home_shown'),
                 'pictureMode|$(busctl --timeout=3 call org.tizen.tv.avoc /org/tizen/tv/avoc org.tizen.tv.avoc.AvOutputControl GetPictureMode i 1 2>/dev/null)',
                 'speakerSelection|' + v('file/private/sound/feature/SpeakerSelection'),
-                "otnSupport|$(DOTNET_EnableDiagnostics=0 COMPlus_EnableDiagnostics=0 /usr/bin/dotnet '" + tvStateFile + "' --otn-support 2>/dev/null)",
+                'otnSupport|$(' + tvNativeEnv + 'DOTNET_EnableDiagnostics=0 COMPlus_EnableDiagnostics=0 ' + dockModule.HOST + " '" + tvStateFile + "' --otn-support 2>/dev/null)",
                 // Samsung's universal remote (mbr-daemon) driving an optical soundbar by IR (Ghidra, Tizen 9, 2026-11-20): it takes Vol from
                 // volume-app only with the route on optical, an MBR activity whose input is optical and ext_bt_spp_spdif_status != 2. ext_volume is
                 // -1 / -2 once it has sent an IR Vol+ / Vol- since boot. The activity list leaves as base64 and the report keeps only its numbers.
@@ -1307,6 +1309,13 @@ function handlePhysicalEvent(source,event){
         volumeRepeat.event(event);
         return;
     }
+    // TU7000's standalone host can stop delivering its evdev fd callbacks even though
+    // it still holds the forwarding nodes. Keep Info raw in the dock (Home's claim),
+    // but toggle through its FIFO as a reliable second route for that same blocked key.
+    if(dockModule.RUNTIME.homeToken && event.decision==='blocked' && String(event.code)===dockModule.RUNTIME.homeToken && event.action==='down'){
+        keyRouteOpts.relay('toggle');
+        return;
+    }
     if(event.action!=='down'||event.decision!=='blocked')return;
     queueRules(remap.matches(remapStore.rules,'physical',String(event.code)));
 }
@@ -1404,7 +1413,7 @@ var vetroUi=require('./vetro-ui.js'),vetroUiInputProblem=null;
 // is turned off, unless shortcuts of the user's own still need it.
 function vetroUiInput(){
     inputRetryReset();
-    var flags=keyFlags(),wants=flags.volume||flags.pad,pref=remapStore.input||{};
+    var flags=keyFlags(),wants=flags.volume||flags.pad||flags.home,pref=remapStore.input||{};
     if(!wants){
         vetroUiInputProblem=null;
         var own=remapStore.rules.some(function(r){return r.enabled&&r.trigger.type==='physical';});
@@ -1417,7 +1426,7 @@ function vetroUiInput(){
     return physical.inventory().then(function(list){
         devices=filterRemotes(list);
         if(!devices.length)throw new Error('No remote was found to listen to.');
-        var still=keyFlags();if(!still.volume&&!still.pad)return null;   // switched off again while the remotes were being listed
+        var still=keyFlags();if(!still.volume&&!still.pad&&!still.home)return null;   // switched off again while the remotes were being listed
         stopInput('vetro-ui');generation=inputGeneration;
         return fillFilter(devices,inputTokens(),list);
     }).then(function(s){
@@ -1805,7 +1814,7 @@ bridge.setTopics(remapStore.rules.filter(function(r){return r.enabled&&r.trigger
 // Self-update (docs/UPDATING.md): a bundle signed with the Vetro release key replaces the package files in place.
 // Nothing is checked or downloaded here; the dashboard fetches the bundle in the browser and sends it to /update/apply.
 var updater = new Updater({publicKey: require('./update-key.js'), installDir: path.resolve(__dirname, '..'),
-    workDir: process.env.VETRO_UPDATE_DIR || '/opt/usr/home/owner/share/vetro-update', buildInfo: buildInfo, execute: agentExecute, dockStopCommand: dock.stopLines() + '\n' + tuner.stopLines(),
+    workDir: process.env.VETRO_UPDATE_DIR || dockModule.RUNTIME.share + '/vetro-update', buildInfo: buildInfo, execute: agentExecute, dockStopCommand: dock.stopLines() + '\n' + tuner.stopLines(),
     source: process.env.VETRO_UPDATE_SOURCE || 'https://raw.githubusercontent.com/andrearicci93/vetro/updates/'});
 // Once the root agent has connected, a freshly updated version restarts the launcher if the update changed its files,
 // then tells the watchdog it is up (otherwise the old version comes back). The dock is a separate process: a service

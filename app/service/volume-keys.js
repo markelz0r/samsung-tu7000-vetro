@@ -7,9 +7,13 @@
 // injected again, so the volume keys never go dead. Mute is soft (the dock drops the level to 0 and restores it), so Samsung's mute banner never draws.
 
 var fs = require('fs');
+var runtime = require('./dock-runtime.js').profile;
 
-var FIFO = '/home/owner/tvlauncher.fifo';
+var FIFO = runtime.fifo;
 var KEYS = {
+    // Info opens Vetro on TU7000. It uses the same FIFO deck as a compositor Home
+    // claim; a real rule mapped to this key would take precedence below.
+    '188': runtime.homeToken === '188' ? {word: 'toggle', native: 'XF86Info'} : null,
     '68': {word: 'volup', native: 'XF86AudioRaiseVolume'},
     '67': {word: 'voldown', native: 'XF86AudioLowerVolume'},
     '66': {word: 'volmute', native: 'XF86AudioMute'},
@@ -40,18 +44,22 @@ var TOKENS = GROUPS.volume.concat(GROUPS.pad, GROUPS.guide, GROUPS.colour);
 // its hold (repeater below).
 var TOGGLES = {'66': true, '140': true, '59': true, '60': true, '61': true, '62': true};
 
-function isVolumeCode(code) { return Object.prototype.hasOwnProperty.call(KEYS, String(code)); }
+function isVolumeCode(code) { return !!KEYS[String(code)]; }
 
 // The key the remote sent, sent again by name when the dock cannot be reached: only the names of the table above. Going through
 // control.js's list (the shortcuts' keys) left the 123 key dead whenever the dock was down.
 var NATIVE = {};
-Object.keys(KEYS).forEach(function (c) { NATIVE[KEYS[c].native] = true; if (KEYS[c].hold) NATIVE[KEYS[c].hold] = true; });
+Object.keys(KEYS).forEach(function (c) { if (!KEYS[c]) return; NATIVE[KEYS[c].native] = true; if (KEYS[c].hold) NATIVE[KEYS[c].hold] = true; });
 function reinjectCommand(native) { return NATIVE[native] === true ? '/usr/bin/input_keyevent ' + native : null; }
 
 // Tokens the bridge must hold back, beside the ones the shortcuts ask for (no duplicates).
-// flags: {volume: bool, pad: bool, guide: bool, colour: bool}
+// flags: {volume: bool, pad: bool, guide: bool, colour: bool}. The TU7000/Tizen 5.5 build derives `home`
+// from a live launcher even with both optional panels off, and holds Info back for the dock's raw reader.
 function withTokens(tokens, flags) {
     var out = tokens.slice();
+    // The standalone dock reads Info (188) instead of Home (63) on the TU7000. Hold it back whenever
+    // the launcher is live so the bridge's forwarded copy cannot open Samsung's own Info UI too.
+    if (runtime.homeToken && (flags && flags.home) && out.indexOf(runtime.homeToken) < 0) out.push(runtime.homeToken);
     Object.keys(GROUPS).forEach(function (g) {
         if (flags && flags[g]) GROUPS[g].forEach(function (t) { if (out.indexOf(t) < 0) out.push(t); });
     });
@@ -94,8 +102,9 @@ function handle(event, opts, held) {
         // ENXIO: nobody reads the FIFO, the launcher is down. Anything else goes through the root agent (on the 2022+ exports no Vol or
         // 123 ever reached the launcher while the agent's words did; why is not known: EACCES under Smack, or ENOENT if the service sees
         // the path differently from root), whose own check gives the key back to Samsung when no launcher reads. EACCES / EPERM stick.
+        // On Tizen 5.5 ENOENT/ENOTDIR is the package's namespace view of the same root path, likewise sticky for this service run.
         if (err === 'ENXIO' || !opts.relay) return native();
-        if (err === 'EACCES' || err === 'EPERM') { state.refused = true; state.errno = err; }
+        if (err === 'EACCES' || err === 'EPERM' || (runtime.tizen55 && (err === 'ENOENT' || err === 'ENOTDIR'))) { state.refused = true; state.errno = err; }
     }
     return Promise.resolve(opts.relay(key.word)).then(function () { note('agent', err); return 'agent'; }, native);
 }

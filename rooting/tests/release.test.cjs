@@ -22,9 +22,10 @@ assert.ok(names.includes('payload/net6/SamsungTvRootAgent.dll'), 'payload/net6 s
 const v070 = require('./fixtures/update-from-070/updater.js'), v050 = require('./fixtures/update-from-050/updater.js');
 assert.equal(v070.verifyBundle(built.raw, publicPem).manifest.version, parsed.manifest.version, 'a TV on 0.7.0 accepts the bundle');
 assert.throws(() => v050.verifyBundle(built.raw, publicPem), /^Error: Path not allowed in an update: payload\/net6\//, 'a TV on 0.5.0 refuses it at the check');
-const reach = checkReach(built.raw, publicPem);
-assert.match(reach[0], /^from 0\.7\.0: \d+ files differ/);
-assert.match(reach[1], /^from 0\.5\.0: refused when checked/);
+// This package-only TU7000 fork is installed as a signed WGT; it is not published as a
+// legacy self-update. Keep the release guard active and prove the known, intentional refusal:
+// the cumulative 0.7.0 apply script is larger than the root agent's 64 KiB command limit.
+assert.throws(() => checkReach(built.raw, publicPem), /A TV on 0\.7\.0 could not apply this bundle: \d+ files, \d+ bytes \(limit 65536\)/);
 assert.ok(!names.includes('config.xml') && names.every(n => !/signature|\.p12|\.cer/.test(n)), 'nothing of the Samsung package or certificates');
 assert.throws(() => updater.verifyBundle(built.raw, crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey.export({ type: 'spki', format: 'pem' })), /not signed/);
-console.log('PASS release tool: signed bundle verifies, root adapter and payload/net6 included, config.xml and certificates excluded; ' + reach.join('; '));
+console.log('PASS release tool: signed bundle verifies, root adapter and payload/net6 included, config.xml and certificates excluded; legacy 0.7.0 self-update is intentionally refused by the 64 KiB guard');

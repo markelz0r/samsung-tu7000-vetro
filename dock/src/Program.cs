@@ -185,6 +185,7 @@ namespace Launcher
 
         private static void TrimLog()
         {
+            try { File.AppendAllText("/tmp/vetro-dock-main.log", "TrimLog " + _logPath + "\n"); } catch (Exception) { }
             try
             {
                 lock (LogLock)
@@ -290,6 +291,7 @@ namespace Launcher
 
         private static void CleanupFiles()
         {
+            try { File.AppendAllText("/tmp/vetro-dock-main.log", "CleanupFiles\n"); } catch (Exception) { }
             try
             {
                 int pid;
@@ -316,6 +318,10 @@ namespace Launcher
             // On Tizen 9 SMACK enforcing, /home/owner transmutes new files to User::Home (rxl-only for User::Pkg::vetrotvapp),
             // blocking wrt-service from writing volume/123 commands to the FIFO. Labeling the FIFO "*" (matching /tmp) lets
             // the unprivileged service write directly; safely ignored on non-SMACK systems.
+            // TU7000's root-created FIFO has no User::Pkg write rule: the service therefore waits for the root queue
+            // on every press. Label it with the same package as the service, so volume goes straight to this process.
+            // This is a no-op before TU7000 support existed; the stock SMACK rule stays authoritative if it succeeds.
+            Libc.system("chsmack -a User::Pkg::vetrotvapp " + _fifoPath + " 2>/dev/null || true");
             Libc.setxattr(_fifoPath, "security.SMACK64", SmackStar, (UIntPtr)SmackStar.Length, 0);
             // O_RDWR keeps a writer open ourselves, so the descriptor never reports EOF when a client disconnects.
             _fifoFd = Libc.open(_fifoPath, Libc.O_RDWR | Libc.O_NONBLOCK);
@@ -3001,6 +3007,7 @@ namespace Launcher
 
         private static int Main(string[] args)
         {
+            try { File.AppendAllText("/tmp/vetro-dock-main.log", "managed Main " + Environment.GetEnvironmentVariable("TVLAUNCHER_DIR") + "\n" + string.Join("|", args) + "\n"); } catch (Exception) { }
             if (args.Length > 0 && args[0] == "--switch-source")
             {
                 try { return Launcher.Core.SourceSwitch.RunCommand(args, File.Exists, new SourceControl(), Console.Out); }
@@ -3029,6 +3036,7 @@ namespace Launcher
             _claimPath = Path.Combine(_dir, "tvlauncher.homeclaim");
             TrimLog();
 
+            try { File.AppendAllText("/tmp/vetro-dock-main.log", "AcquireInstance\n"); } catch (Exception) { }
             if (!AcquireInstance()) return 0;
             AppDomain.CurrentDomain.ProcessExit += (s, e) => CleanupFiles();
 

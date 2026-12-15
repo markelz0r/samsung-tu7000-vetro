@@ -13,6 +13,8 @@ none of this implementation.
 - `tests/`: isolated lifecycle, authentication, injection validation and detached-launch tests.
 - `on-boot-probe/package*.json`: signing dependency manifests. Historical prototypes
   and device material are local-only; they are not release dependencies.
+- `../third_party/tiz0wn/`: the MIT-licensed root builder, payload and session
+  tooling used by this TU7000 fork. See `../docs/TU7000-ROOTING.md`.
 
 The adapter's status includes `rooting.backend`, the current `rooting.phase`, and
 a nullable `rooting.failure` with the last failed stage and a fixed error code.

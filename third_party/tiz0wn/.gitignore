@@ -1,0 +1,68 @@
+# Evidence contains device identifiers (serial, MAC, DUID, tokens). Never commit.
+evidence/*
+!evidence/.gitkeep
+!evidence/README.md
+
+# Local device config holds your TV's IP and host IP.
+config/tv.env
+
+# Raw tool output / private probes
+*.log
+*-private.*
+tv-info*.json
+
+# Ledgers and other test suites remain local-only.
+LEDGER.jsonl
+LEDGER.head
+LEDGER.lock
+test_*.py
+test_*.c
+/exploits/*/tests/
+!/exploits/tiz0wn-root/tests/
+!/exploits/tiz0wn-root/tests/test_*.py
+!/exploits/tiz0wn-app/tests/
+!/exploits/tiz0wn-app/tests/test_*.py
+!/exploits/tiz0wn-app/tests/archive/
+!/exploits/tiz0wn-app/tests/archive/test_*.py
+
+/exploits/*/runs/
+/exploits/*/dist/
+
+# Local agent handoff, isolated builds, and diagnostic traces
+.agents/
+
+# OS / editor
+.DS_Store
+*.swp
+
+# Local firmware bundle (image, third-party tools, raw outputs). Never commit.
+/fw-analysis/
+
+# Python bytecode cache
+__pycache__/
+*.pyc
+.ruff_cache/
+
+# Rewrite staging copies + process report (originals already replaced in place)
+/rewritten/
+
+# Local agent/audit packets and generated sensitive account artifacts.
+AGENT.md
+AGENTS.md
+CLAUDE.md
+CODEX.md
+GEMINI.md
+.codex/
+.claude/
+/THINGS_TO_DO_LEDGER.md
+/ALPHA_AUDIT_*.md
+/ALPHA_IMPLEMENTATION_*.md
+/ALPHA_PR_DESCRIPTION.md
+shadow.window
+passwd.window
+accounts.json
+.tiz0wn-private-*
+/exploits/*/out/
+
+# Local render output (heavy, host-generated)
+docs/shots/

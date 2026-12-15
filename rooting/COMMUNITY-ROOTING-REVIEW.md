@@ -94,7 +94,7 @@ PR #75 is remotely merged (1 November); that fact must not be confused with pres
 - A paired private-file bootstrap connecting a local authenticated broker to Vetro.
 - A root-shell file queue instead of Node process spawning because this TV also hit the `uv_close` assertion.
 - Persistent writable boot-UUID locks and atomic job claiming to withstand early temp-directory cleanup and avoid duplicate root workers.
-- .NET 3.0 launcher variant through signed `/usr/bin/dotnet-launcher --standalone`; no `/usr/bin/dotnet` CLI. The original 3.1 reference failed to load.
+- .NET 3.0 dock through signed `/usr/bin/dotnet-launcher --standalone`; no `/usr/bin/dotnet` CLI. The original 3.1 reference failed to load. On this TU7000, the generic host's `isFileExist` can fail despite the real DLL being present; the input helper uses `/usr/bin/dotnet-launcher-inhouse --standalone`, verified to reach all eight managed arguments.
 - Root-owned writable HOME/runtime directory and an app catalog outside the owner's private home because the standalone host drops filesystem capabilities.
 - First-run launcher status must tolerate a missing log; configurable validated button code for an old remote without Home (Info, evdev 188).
 

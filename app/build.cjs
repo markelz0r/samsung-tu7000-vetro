@@ -21,6 +21,14 @@ function nativeResources(part) {
 const DEFAULT_PORT = 8099;
 // Ports the package already uses for other things: the TV's remote WebSocket origins in config.xml.
 const RESERVED_PORTS = [8001, 8002];
+// An explicit TU7000/Tizen 5.5 package: replace the stock runtime profile in memory, without
+// making the source checkout depend on the last package that happened to be built.
+function tizen55Enabled() {
+    const raw = process.env.VETRO_TIZEN55;
+    if (raw === undefined || raw === '' || raw === '0') return false;
+    if (raw === '1') return true;
+    throw new Error('VETRO_TIZEN55 must be 0 or 1: ' + raw);
+}
 // The widget's access origin and probe page are fixed when the package is built, so the port is chosen here
 // (VETRO_PORT=9000 node build.cjs). The service reads the same value from build-info.js.
 function buildPort() {
@@ -33,15 +41,25 @@ function buildPort() {
     return port;
 }
 const PORT_FILES = ['config.xml', 'index.html'];
+const KEY_FLAGS = 'return {volume:live&&s.volumePill===true,pad:live&&s.numberPad===true,guide:guide,colour:guide&&!colourRemapped()};';
+const KEY_FLAGS_RE = /return \{volume:live&&s\.volumePill===true,pad:live&&s\.numberPad===true,(?:home:live,)?guide:guide,colour:guide&&!colourRemapped\(\)\};/;
+const TV55_NATIVE = {TS: 'TvState.dll', RM: 'System.Reflection.Metadata.dll', CI: 'System.Collections.Immutable.dll'};
+const TV55_RUNTIME = ['TS', 'RM', 'CI'];
 function collectFiles() {
     const dockFiles = nativeResources('dock').concat(nativeResources('tuner'));
     const port = buildPort();
+    const tizen55 = tizen55Enabled();
+    const tizen55State = tizen55 ? ['native/t55/TvState.runtimeconfig.json'].concat(TV55_RUNTIME.map(short => 'native/t55/' + short + '.dll')) : [];
     const names = ['config.xml', 'index.html', 'icon.png', 'native/TvState.dll', 'native/TvState.runtimeconfig.json',
-        'native/dock/tvlauncher-dotnet.dll', 'native/dock/tvlauncher-dotnet.runtimeconfig.json',
-        'native/tuner/vetro-tuner.dll', 'native/tuner/vetro-tuner.runtimeconfig.json'].concat(
+        'native/dock/tvlauncher-dotnet.dll', 'native/dock/tvlauncher-dotnet.runtimeconfig.json', 'native/dock/tvlauncher-dotnet.deps.json',
+        'native/tuner/vetro-tuner.dll', 'native/tuner/vetro-tuner.runtimeconfig.json'].concat(tizen55State,
         fs.readdirSync(path.join(__dirname,'service')).filter(name => name.endsWith('.js')).sort().map(name => 'service/' + name));
     const metadata = Object.assign({}, require('./service/build-info.js'));
     if (port !== DEFAULT_PORT) metadata.port = port;
+    if (tizen55) {
+        if (!KEY_FLAGS_RE.test(fs.readFileSync(path.join(__dirname,'service','main.js'),'utf8'))) throw new Error('VETRO_TIZEN55: the service keyFlags shape changed');
+        process.stderr.write('Building with the TU7000/Tizen 5.5 dock runtime profile\n');
+    }
     let revision = process.env.VETRO_SOURCE_REVISION;
     if (!revision) {
         try { revision = require('child_process').execFileSync('git', ['rev-parse', 'HEAD'], {cwd: __dirname, stdio: ['ignore','pipe','ignore']}).toString().trim(); } catch (_) {}
@@ -51,8 +69,22 @@ function collectFiles() {
     if (!process.env.VETRO_SOURCE_REVISION && metadata.sourceRevision) {
         try { metadata.sourceDirty = require('child_process').execFileSync('git', ['status', '--porcelain', '--', '.', '../rooting'], {cwd: __dirname, stdio: ['ignore','pipe','ignore']}).toString().trim() !== ''; } catch (_) {}
     }
-    return names.map(name => ({uri: encodeURIComponent(name), data: name === 'service/build-info.js'
+    return names.map(name => ({uri: encodeURIComponent(name), data: name === 'service/main.js' && tizen55
+        ? Buffer.from(fs.readFileSync(path.join(__dirname,name),'utf8').replace(/(['"])tizen55\/TvState\.dll\1/g, "'t55/TvState.dll'").replace(
+            KEY_FLAGS_RE,
+            'return {volume:live&&s.volumePill===true,pad:live&&s.numberPad===true,home:live,guide:guide,colour:guide&&!colourRemapped()};'))
+        : name === 'service/tv-state.js' && tizen55
+        ? Buffer.from(fs.readFileSync(path.join(__dirname,name),'utf8').replace(/(['"])tizen55\/TvState\.dll\1/g, "'t55/TvState.dll'"))
+        : name === 'service/build-info.js'
         ? Buffer.from("'use strict';\nmodule.exports = " + JSON.stringify(metadata) + ';\n')
+        : TV55_RUNTIME.some(short => name === 'native/t55/' + short + '.dll')
+        ? fs.readFileSync(path.join(__dirname, name).replace(/[^\\/]+\.dll$/, file => TV55_NATIVE[file.slice(0, -4)]))
+        : name === 'service/dock-runtime.js' && tizen55
+        ? Buffer.from(fs.readFileSync(path.join(__dirname,name),'utf8').replace('var TIZEN_55 = false;', 'var TIZEN_55 = true;'))
+        : name === 'service/main.js' && tizen55
+        ? Buffer.from(fs.readFileSync(path.join(__dirname,name),'utf8').replace(
+            KEY_FLAGS,
+            'return {volume:live&&s.volumePill===true,pad:live&&s.numberPad===true,home:live,guide:guide,colour:guide&&!colourRemapped()};'))
         : PORT_FILES.includes(name) && port !== DEFAULT_PORT
         ? Buffer.from(fs.readFileSync(path.join(__dirname,name),'utf8').replace(/\b8099\b/g, String(port)))
         : fs.readFileSync(path.join(__dirname,name))}))

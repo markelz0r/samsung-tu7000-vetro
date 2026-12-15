@@ -15,7 +15,7 @@ var fs = require('fs');
 var path = require('path');
 var crypto = require('crypto');
 // Regular expressions compiled once at module load, not on every call.
-var SAFE_PATH_RE = /^[A-Za-z0-9_.\/-]+$/;
+var SAFE_PATH_RE = /^[A-Za-z0-9_. \/\\:-]+$/;
 var SHA256_RE = /^[0-9a-f]{64}$/;
 var BUILD_INFO_RE = /module\.exports = (\{[\s\S]*\});\s*$/;
 var DEFAULT_PORT_RE = /\b8099\b/g;
@@ -29,7 +29,8 @@ var WAIT_SECONDS = 240;    // the watchdog waits this long for the new version t
 // Only these paths can be replaced. config.xml, signatures and anything else of the package stay as installed.
 // payload/ takes subfolders (payload/net6) since 0.7.0; 0.5.x refuses them, so release.cjs keeps them out for now (#226).
 var ALLOWED = /^(?:service\/[A-Za-z0-9_.-]+\.js|native\/[A-Za-z0-9_.\/-]+|payload\/[A-Za-z0-9_.\/-]+|index\.html|icon\.png)$/;
-var DIR = /^\/[A-Za-z0-9_.\/-]+$/;
+// TV paths are POSIX; local development on Windows also accepts drive-letter paths.
+var DIR = /^(?:\/|[A-Za-z]:[\/\\])[A-Za-z0-9_. \/\\-]+$/;
 var VERSION = /^(\d{1,4})\.(\d{1,4})\.(\d{1,4})$/;
 var SERVICE_ID = 'vetrotvapp.svc';
 
@@ -127,7 +128,7 @@ function Updater(opts) {
     // Shell text that stops the launcher (dock). Used when an update that changed the launcher's files is put back:
     // the dock is a separate process that keeps running the old binary until it is stopped, then the service starts it again.
     this.dockStopCommand = opts.dockStopCommand || null;
-    if (!DIR.test(this.installDir || '') || !DIR.test(this.workDir || '')) throw fail('Unsafe update folders');
+    if (!DIR.test(this.installDir || '') || !DIR.test(this.workDir || '')) throw fail('Unsafe update folders: ' + this.installDir + ' / ' + this.workDir);
     this.restartCommand = opts.restartCommand || restartLines(this.workDir, opts.procDir || '/proc');
     this.waitSteps = Math.max(1, Math.ceil((opts.waitSeconds || WAIT_SECONDS) / 2));
     this.busy = false;

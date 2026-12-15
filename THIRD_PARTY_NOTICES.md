@@ -24,6 +24,21 @@ not a wholesale upgrade of the vendored Python tool (whose metadata remains 0.0.
 The upstream Unlicense remains included as `notices/LICENSE-samsung-tv-root.txt`
 in integration packages.
 
+## tiz0wn root research
+
+Source: https://github.com/sebastianspicker/tiz0wn
+License: MIT. A source snapshot is stored under `third_party/tiz0wn`, including
+its `LICENSE`, `NOTICE.md`, root builder, payloads, session tools and tests.
+The snapshot base is upstream commit `802c4f2`; local TU7000 adaptations are
+applied on top. The upstream private archive signing key is excluded.
+
+## Microsoft .NET runtime assemblies
+
+`app/native/t55/System.Reflection.Metadata.dll` 1.8.1 and
+`app/native/t55/System.Collections.Immutable.dll` 1.7.1 are distributed under
+the MIT License, Copyright (c) .NET Foundation and Contributors. Their license
+texts are stored in `app/native/t55/licenses/`.
+
 ## Apps2Samsung
 
 Source: https://github.com/Apps2Samsung/Apps2Samsung

@@ -47,6 +47,17 @@ __pycache__/
 /dock/**/obj/
 /tuner/**/bin/
 /tuner/**/obj/
+/app/native/bin/
+/app/native/obj/
+/rooting/tools/**/bin/
+/rooting/tools/**/obj/
+
+# Root-chain local runs and generated archives
+/third_party/tiz0wn/exploits/*/runs/
+/third_party/tiz0wn/exploits/*/out/
+/third_party/tiz0wn/exploits/*/dist/
+/third_party/tiz0wn/evidence/
+/third_party/tiz0wn/fw-analysis/
 
 # Design tooling and local firmware dumps
 .impeccable/

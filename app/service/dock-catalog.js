@@ -82,7 +82,7 @@ var TILE_ID = /^[a-z0-9-]{1,24}$/;
 // and named after the tile's row key and the picture's own hash: a new picture is a new file, so the launcher never shows an old one it
 // kept. The launcher rounds and sizes it like an app's icon, and accepts the same place (Catalog.cs IconRoots). A row key has one colon
 // after its kind (app, live, source, tile), none of which holds an underscore, so the file name maps back to one key only.
-var PICTURE_PREFIX = '/opt/usr/home/owner/share/vetro-icon-';
+var PICTURE_PREFIX = require('./dock-runtime.js').profile.share + '/vetro-icon-';
 var PICTURE_HASH = /^[0-9a-f]{12}$/;
 function pictureName(key, hash) { return 'vetro-icon-' + String(key).replace(':', '_') + '-' + hash + '.png'; }
 function picturePath(key, hash) { return PICTURE_PREFIX.slice(0, PICTURE_PREFIX.length - 'vetro-icon-'.length) + pictureName(key, hash); }

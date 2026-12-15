@@ -5,6 +5,12 @@ module.exports = function loadProvider(root) {
         fs: {readFileSync: function () {return '';}},
         './root-preflight.js': {checkTarget: () => Promise.resolve({runtime: '3.1', source: 'detected'})},
         './root-agent.js': {RootAgentServer: function () {this.start = function () {}; this.close = function () {};}},
+        // The queue is opt-in, so stock harnesses never touch the real tvroot.
+        './tiz0wn-agent.js': {Tiz0wnQueueAgent: function (opts) {
+            this.start = function (cb) {if (cb) cb(0);}; this.close = function () {}; this.reconnect = function () {};
+            this.log = []; this.channel = {hmac: false, authentication: 'DAC 0777 queue'};
+            this.onConnect = opts.onConnect; this.onClose = opts.onClose;
+        }},
         // Keep the status test offline: a real listener would bind a port and
         // hold the event loop open after the assertions.
         './sdb-tunnel.js': {TunnelServer: function () {

@@ -6,6 +6,10 @@ const assert = require('assert').strict;
 const volumeKeys = require('../service/volume-keys.js'), keyRouting = require('../service/key-routing.js'), control = require('../service/control.js');
 const pluginKeys = require('../service/plugin-keys.js');
 
+// The stock profile has no Info entry: a profile-only key must not become a null Shard key.
+assert.equal(volumeKeys.KEYS['188'], null);
+assert.equal(volumeKeys.isVolumeCode(188), false);
+
 const wait = ms => new Promise(r => setTimeout(r, ms));
 let flags = {volume: true, pad: true, guide: true, colour: true};
 const words = [], commands = [], reinjected = [], tuner = [], aside = [];

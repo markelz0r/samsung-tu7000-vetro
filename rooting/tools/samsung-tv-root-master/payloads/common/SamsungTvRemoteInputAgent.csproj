@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net6.0</TargetFramework>
+    <TargetFramework>netcoreapp3.0</TargetFramework>
     <OutputType>Exe</OutputType>
     <AssemblyName>SamsungTvRemoteInputAgent</AssemblyName>
     <UseAppHost>false</UseAppHost>
@@ -12,6 +12,6 @@
     <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="SamsungTvRemoteInputAgent.cs" />
+    <Compile Include="../../../../payload/SamsungTvRemoteInputAgent.cs" />
   </ItemGroup>
 </Project>

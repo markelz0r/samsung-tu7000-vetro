@@ -1,6 +1,28 @@
 'use strict';
 const assert = require('assert').strict;
 const platform = require('../service/platform.js');
+const fs = require('fs');
+const vm = require('vm');
+const path = require('path');
+
+function detected(environment) {
+    const previous = process.env.VETRO_ROOT_BACKEND;
+    if (environment === undefined) delete process.env.VETRO_ROOT_BACKEND;
+    else process.env.VETRO_ROOT_BACKEND = environment;
+    const context = vm.createContext({module: {exports: {}}, require: name => name[0] === '.' ? require(path.join(__dirname, '../service', name)) : require(name),
+        __dirname: __dirname, Buffer, process, console, setTimeout, clearTimeout});
+    context.fs = {readFileSync() { const error = new Error('ENOENT'); error.code = 'ENOENT'; throw error; }};
+    try {
+        vm.runInContext(fs.readFileSync(path.join(__dirname, '../service/platform.js'), 'utf8'), context);
+        return JSON.parse(JSON.stringify(context.BACKEND_DETECTION));
+    } finally {
+        if (previous === undefined) delete process.env.VETRO_ROOT_BACKEND; else process.env.VETRO_ROOT_BACKEND = previous;
+    }
+}
+assert.equal(detected(undefined).backend, 'sdb-archive', 'stock default remains unchanged');
+assert.deepEqual(detected('tiz0wn-queue'), {backend: 'tiz0wn-queue', source: 'environment', platformVersion: null});
+assert.equal(detected('vddebugmenu').backend, 'vddebugmenu');
+assert.equal(detected('sdb-archive').backend, 'sdb-archive');
 
 assert.equal(platform.backendForPlatformVersion('10'), 'vddebugmenu');
 assert.equal(platform.backendForPlatformVersion('10.0.0'), 'vddebugmenu');
