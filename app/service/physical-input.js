@@ -134,7 +134,9 @@ Bridge.prototype.start = function (device, mode, tokens, list) {
         if (!selected) throw new Error('select a unique physical remote device');
         self.stop(); self.events=[]; self.lastError=null; var generation=self.generation, secret=crypto.randomBytes(32), nonce=crypto.randomBytes(32), seq=0, authenticated=false;
         self.current={mode:mode,device:selected.name,node:selected.node,connected:false,blocked:mode==='filter'?tokens:[]};
-        return prepareHelper(self.execute).then(function () { return new Promise(function(resolve,reject){
+        // The TU7000 profile stages the helper's files first, a root command: a stop while it runs has no cancel hook to call yet, so the
+        // start ends here instead of opening a listener for a stopped bridge (and staying pending until a later stop).
+        return prepareHelper(self.execute).then(function () { if(generation!==self.generation)throw new Error('input request cancelled'); return new Promise(function(resolve,reject){
             var settled=false, timer, server, connection=null;
             function active(){return generation===self.generation && self.server===server;}
             function fail(e){if(generation!==self.generation)return; self.lastError=e.message;if(!settled){settled=true;clearTimeout(timer);reject(e);}self.stop(e.message);}

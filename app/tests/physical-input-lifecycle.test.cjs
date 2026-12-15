@@ -52,7 +52,11 @@ function fixture(runtime,options={}){
     const bridge=new context.module.exports.Bridge((command,timeout,guard)=>{
         if(command.indexOf('cat /proc/bus/input/devices')===0)return Promise.resolve({exit_code:0,stdout:'N: Name="Smart Control"\nH: Handlers=event4\n'});
         // The TU7000 profile stages the helper's files under /opt/share/vetro before its first launch (prepareHelper): no launch.
-        if(command.indexOf('mkdir -p ')===0){prepared.push(command);return Promise.resolve({exit_code:0});}
+        // deferPrepare holds that root command until the test ends it (prepared[i].done()), as a busy root queue would.
+        if(command.indexOf('mkdir -p ')===0){
+            if(!options.deferPrepare){prepared.push({command});return Promise.resolve({exit_code:0});}
+            return new Promise(resolve=>prepared.push({command,done(){resolve({exit_code:0});}}));
+        }
         if(options.deferLaunch)return new Promise((resolve,reject)=>{
             queued.push(()=>{
                 if(!guard || !guard())return reject(Error('dispatch cancelled'));
@@ -91,6 +95,23 @@ async function lifecycle(runtime){
         assert.equal(late.destroyed,true);assert.equal(late.writes.length,0);
         assert.equal(f.bridge.socket,null);assert.equal(f.bridge.server,null);
         assert.equal(f.bridge.status().policy.mode,'off');
+    }
+    // TU7000: a stop while the helper's files are still being staged (a root command, about 1 s through the queue). That start must end
+    // with its "cancelled" error when the staging does, as main.js expects of a start a newer request stopped, and leave no listener,
+    // helper or cancel hook behind. It used to stay pending until a later stop, with bridge.server set to a closed listener.
+    if(profile.helperDll){
+        const f=fixture(runtime,{deferPrepare:true}),pending=f.bridge.start('Smart Control','filter',['63']);
+        let outcome='pending';pending.then(()=>{outcome='resolved';},error=>{outcome=error.message;});
+        await flush();assert.equal(f.prepared.length,1,'the start is staging the helper');
+        f.bridge.stop();f.prepared[0].done();await flush();await flush();
+        assert.equal(outcome,'input request cancelled','a start stopped while staging ends when the staging does');
+        assert.equal(f.servers.length,0);assert.equal(f.commands.length,0);
+        assert.equal(f.bridge.server,null);assert.equal(f.bridge.cancel,null);assert.equal(f.bridge.status().policy.mode,'off');
+        // The files are staged once: the next start goes straight to its listener and launch.
+        const again=f.bridge.start('Smart Control','filter',['63']);await flush();
+        assert.equal(f.prepared.length,1);f.servers[0].listening();await flush();
+        assert.ok(f.commands.some(c=>c.includes('kill -9')),'the next start launches its helper');
+        f.bridge.stop();await again.catch(()=>{});
     }
     // The root command queue may be blocked after listen succeeds. Cancelling
     // before dispatch must prevent the native helper from being launched.
