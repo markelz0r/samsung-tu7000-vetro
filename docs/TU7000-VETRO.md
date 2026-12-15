@@ -112,22 +112,30 @@ Nothing is restarted for the claim. Switching the launcher off stops the
 process, which releases the grab, and removes the claim file. The Remapper's
 Home goes through the same claim file, so it follows the same state.
 
-## Volume response candidate
+## Volume response
 
-The working tree includes a narrow response-time fix for the TU7000 volume
-route:
+Vol+, Vol− and Mute are held back by the input bridge and written by the
+service straight to the launcher's FIFO (`volup`, `voldown`, `volmute`). Only
+when that write fails does the word go through the root agent's queue, which
+takes about a second per command on this TV.
 
-1. the dock applies `User::Pkg::vetrotvapp` to its newly created FIFO before
-   retaining the existing stock `*` attempt;
-2. the service remembers a Tizen 5.5 direct-open `ENOENT`/`ENOTDIR` for the
-   current service run, so it does not repeat a root-queue round trip on every
-   press;
-3. the existing root-agent and native Samsung fallbacks remain unchanged.
+Two faults sent every key the slow way (found 2026-12-15):
 
-A live label change was tested without restarting the dock or reinstalling the
-package. The permanent source/DLL candidate has **not** been installed as the
-final package. Treat it as a tested-on-device candidate until a clean package
-install and cold boot have been re-verified.
+1. the service runs on Node 4.4.3, which has no `fs.constants`: the direct
+   open threw before it opened anything. `compat.js` now gives Node 4.4 the
+   `constants` module there;
+2. an `ENOENT` on Tizen 5.5 was remembered for the whole service run, as if
+   the package's namespace could not see the root-made FIFO. It can (opened as
+   uid 5001 under `User::Pkg::vetrotvapp`); the `ENOENT` is the launcher's
+   start removing and remaking the FIFO. A key pressed during any launcher
+   restart left volume at a second per step until the service restarted.
+   `ENOENT` is no longer remembered, and `EACCES`/`EPERM` (also possible in the
+   moment between the launcher's `mkfifo` and its `chmod 0666` and Smack label)
+   hold for 2 s only.
+
+The root-agent and native Samsung fallbacks are unchanged: a key pressed while
+the launcher restarts still reaches Samsung, so Mute there is Samsung's own
+mute, with its banner.
 
 ## Build
 

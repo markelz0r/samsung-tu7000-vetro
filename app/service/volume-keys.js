@@ -79,11 +79,18 @@ function wants(event, flags) {
 // opts.write(path, text) -> throws on failure; opts.relay(word) -> Promise, the same word written by the root agent (rejects when
 // the launcher does not read); opts.reinject(nativeKey) -> Promise; opts.route(how, errno) is told which way each key went;
 // opts.aside(nativeKey) -> Promise, the key for Samsung with the tuner sent away first (the held Guide); opts.state {refused} is kept
-// between keys (the repeater gives one). held: the press was held for HOLD_MS (only keys with a `hold`).
+// between keys (the repeater gives one); opts.now() is the clock (tests). held: the press was held for HOLD_MS (only keys with a `hold`).
+// A refusal of the service's own open lasts REFUSED_MS, then the open is tried again: the launcher makes its FIFO again at every start
+// (mkfifo, then chmod 0666 and its Smack label), so a key that lands in that moment must not send every later key the slow way for the
+// rest of the run. Where the refusal is real (2022+ firmware) that is one denied open every REFUSED_MS while keys come.
+var REFUSED_MS = 2000;
 function handle(event, opts, held) {
-    var key = KEYS[String(event.code)], note = opts.route || function () {}, state = opts.state || {}, err = state.refused ? state.errno || null : null;
+    var key = KEYS[String(event.code)], note = opts.route || function () {}, state = opts.state || {}, now = opts.now || Date.now;
+    if (state.refused && !(now() - (state.refusedAt || 0) < REFUSED_MS)) state.refused = false;
+    var err = state.refused ? state.errno || null : null;
     var name = held && key.hold ? key.hold : key.native;
-    // Non-blocking open: a FIFO nobody reads fails at once (ENXIO) instead of freezing the service.
+    // Non-blocking open: a FIFO nobody reads fails at once (ENXIO) instead of freezing the service. fs.constants is Node 6.3+:
+    // compat.js gives Node 4.4 (Tizen 5.5) one; without it this threw, and every key went through the root agent's queue.
     var write = opts.write || function (p, t) {
         var fd = fs.openSync(p, fs.constants.O_WRONLY | fs.constants.O_NONBLOCK);
         try { fs.writeSync(fd, t); } finally { fs.closeSync(fd); }
@@ -101,10 +108,12 @@ function handle(event, opts, held) {
         catch (e) { err = e && /^E[A-Z0-9]{1,15}$/.test(e.code) ? e.code : 'EOTHER'; }
         // ENXIO: nobody reads the FIFO, the launcher is down. Anything else goes through the root agent (on the 2022+ exports no Vol or
         // 123 ever reached the launcher while the agent's words did; why is not known: EACCES under Smack, or ENOENT if the service sees
-        // the path differently from root), whose own check gives the key back to Samsung when no launcher reads. EACCES / EPERM stick.
-        // On Tizen 5.5 ENOENT/ENOTDIR is the package's namespace view of the same root path, likewise sticky for this service run.
+        // the path differently from root), whose own check gives the key back to Samsung when no launcher reads. EACCES / EPERM hold for
+        // REFUSED_MS. ENOENT never does: it is also the launcher between its start's rm and its mkfifo. On the TU7000 (Tizen 5.5) the
+        // service's own namespace does see the root-made FIFO (opened as uid 5001 under its label, 2026-12-15); the "namespace" ENOENT
+        // once made sticky here was the Node 4 fs.constants TypeError, and it left every key after a launcher restart a second each.
         if (err === 'ENXIO' || !opts.relay) return native();
-        if (err === 'EACCES' || err === 'EPERM' || (runtime.tizen55 && (err === 'ENOENT' || err === 'ENOTDIR'))) { state.refused = true; state.errno = err; }
+        if (err === 'EACCES' || err === 'EPERM') { state.refused = true; state.errno = err; state.refusedAt = now(); }
     }
     return Promise.resolve(opts.relay(key.word)).then(function () { note('agent', err); return 'agent'; }, native);
 }
@@ -180,4 +189,4 @@ function repeater(opts) {
     };
 }
 
-module.exports = {enabled: enabled, repeater: repeater, KEYS: KEYS, GROUPS: GROUPS, TOKENS: TOKENS, FIFO: FIFO, HOLD_MS: HOLD_MS, isVolumeCode: isVolumeCode, withTokens: withTokens, wants: wants, handle: handle, reinjectCommand: reinjectCommand};
+module.exports = {enabled: enabled, repeater: repeater, KEYS: KEYS, GROUPS: GROUPS, TOKENS: TOKENS, FIFO: FIFO, HOLD_MS: HOLD_MS, REFUSED_MS: REFUSED_MS, isVolumeCode: isVolumeCode, withTokens: withTokens, wants: wants, handle: handle, reinjectCommand: reinjectCommand};

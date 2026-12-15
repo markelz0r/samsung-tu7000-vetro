@@ -143,12 +143,12 @@ const {Dock} = require('../service/dock.js');
     assert.equal(how, 'native');
     assert.deepEqual(reinjected, ['XF86AudioRaiseVolume'], 'no reader on the FIFO: the key is given back to Samsung');
 
-    // 2022+ firmware: the service may not open the root-made FIFO (EACCES). The root agent writes the word instead, and from then on
+    // 2022+ firmware: the service may not open the root-made FIFO (EACCES). The root agent writes the word instead, and for REFUSED_MS
     // the service does not try its own open again; the route and the errno are reported.
     const relayed = [], routes = [], st = {refused: false};
-    let opens = 0;
+    let opens = 0, clock = 1000000;
     const refused = () => { opens++; const e = new Error('denied'); e.code = 'EACCES'; throw e; };
-    const viaAgent = {write: refused, relay: async w => { relayed.push(w); }, reinject: k => reinjected.push(k), route: (h, e) => routes.push([h, e]), state: st};
+    const viaAgent = {write: refused, relay: async w => { relayed.push(w); }, reinject: k => reinjected.push(k), route: (h, e) => routes.push([h, e]), state: st, now: () => clock};
     reinjected.length = 0;
     how = await vk.handle(down, viaAgent);
     assert.equal(how, 'agent');
@@ -160,6 +160,22 @@ const {Dock} = require('../service/dock.js');
     assert.equal(opens, 1, 'not opened again once refused');
     assert.deepEqual(routes, [['agent', 'EACCES'], ['agent', 'EACCES']], 'the reason stays in the report once the agent writes');
     assert.deepEqual(reinjected, []);
+    // The refusal does not outlive REFUSED_MS: the launcher makes its FIFO again at every start (mkfifo, then chmod 0666), and a key
+    // that lands between the two must not send every later key through the root agent's queue for the rest of the service run.
+    clock += vk.REFUSED_MS - 1;
+    await vk.handle(down, viaAgent);
+    assert.equal(opens, 1, 'still refused just before REFUSED_MS');
+    clock += 1;
+    await vk.handle(down, viaAgent);
+    assert.equal(opens, 2, 'the service tries its own open again');
+    assert.equal(st.refused, true, 'refused again, from now');
+    const opened = [];
+    clock += vk.REFUSED_MS;
+    how = await vk.handle(down, Object.assign({}, viaAgent, {write: (p, t) => { opened.push(t); }}));
+    assert.equal(how, 'dock', 'the FIFO is open to the service again: the key goes straight to the launcher');
+    assert.deepEqual(opened, ['volup\n']);
+    assert.equal(st.refused, false);
+    relayed.length = 0; routes.length = 0; opens = 0;
     // The agent finds no launcher reading: the key goes back to Samsung.
     how = await vk.handle(down, Object.assign({}, viaAgent, {relay: async () => { throw new Error('launcher not reading'); }}));
     assert.equal(how, 'native');
@@ -227,7 +243,8 @@ const {Dock} = require('../service/dock.js');
     await rm.event({code: 66, action: 'up', decision: 'blocked'});
     await new Promise(r => setTimeout(r, 500));
     assert.deepEqual(m, ['volmute\n'], 'mute is one change per press');
-    // Tizen 5.5: a namespace-missing direct FIFO would otherwise repeat the root-queue round trip on every volume press.
+    // Tizen 5.5 (TU7000): the service's own namespace sees the root-made FIFO, so an ENOENT is the launcher restarting (its start
+    // removes the FIFO and makes it again). It is never sticky: a launcher restart left every later Vol key a second each (2026-12-15).
     const t55File = path.join(tmp, 'dock-runtime.js');
     fs.writeFileSync(t55File, fs.readFileSync(path.join(__dirname, '..', 'service', 'dock-runtime.js'), 'utf8').replace('var TIZEN_55 = false;', 'var TIZEN_55 = true;'));
     const runtimePath = require.resolve('../service/dock-runtime.js'), volumePath = require.resolve('../service/volume-keys.js');
@@ -236,12 +253,18 @@ const {Dock} = require('../service/dock.js');
     const t55 = require('../service/volume-keys.js');
     const t55State = {refused: false};
     const t55Calls = [], t55Routes = [];
-    const t55Opts = {write: gone, relay: async w => { t55Calls.push(w); }, reinject: () => {}, route: (h, e) => t55Routes.push([h, e]), state: t55State};
+    let t55Opens = 0;
+    const t55Gone = () => { t55Opens++; gone(); };
+    const t55Opts = {write: t55Gone, relay: async w => { t55Calls.push(w); }, reinject: () => {}, route: (h, e) => t55Routes.push([h, e]), state: t55State};
     assert.equal(await t55.handle(down, t55Opts), 'agent');
     assert.equal(await t55.handle(down, t55Opts), 'agent');
     assert.deepEqual(t55Calls, ['volup', 'volup']);
-    assert.equal(t55State.refused, true, 'the namespace answer persists for the service run');
+    assert.equal(t55State.refused, false, 'ENOENT is the launcher restarting, not a refusal');
+    assert.equal(t55Opens, 2, 'the service tries its own open at every key');
     assert.deepEqual(t55Routes, [['agent', 'ENOENT'], ['agent', 'ENOENT']]);
+    const t55Written = [];
+    assert.equal(await t55.handle(down, Object.assign({}, t55Opts, {write: (p, t) => { t55Written.push(t); }})), 'dock', 'the launcher is back: straight to the FIFO');
+    assert.deepEqual(t55Written, ['volup\n']);
     const t55Back = [];
     await t55.handle(down, Object.assign({}, t55Opts, {relay: async () => { throw new Error('launcher not reading'); }, reinject: k => t55Back.push(k)}));
     assert.deepEqual(t55Back, ['XF86AudioRaiseVolume'], 'the Samsung fallback remains once the launcher is not reading');

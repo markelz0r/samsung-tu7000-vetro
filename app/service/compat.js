@@ -3,7 +3,7 @@
 // Tizen 5.5 and older run the web service on Node 4.4 (V8 4.5). The built-ins
 // used elsewhere that are missing or narrower there are added below. Every
 // branch is skipped on a runtime that already has the real thing, so modern
-// Node is unaffected. `install` takes an optional {Promise, Buffer} for tests.
+// Node is unaffected. `install` takes an optional {Promise, Buffer, Number, fs} for tests.
 
 var crypto = require('crypto');
 
@@ -16,6 +16,7 @@ function install(env) {
     var PromiseRef = target.Promise || Promise;
     var BufferRef = target.Buffer || Buffer;
     var NumberRef = target.Number || Number;
+    var FsRef = target.fs || require('fs');
 
     if (typeof PromiseRef.prototype.finally !== 'function') {
         PromiseRef.prototype.finally = function (callback) {
@@ -97,7 +98,12 @@ function install(env) {
         };
     }
 
-    return { Promise: PromiseRef, Buffer: BufferRef };
+    // Node 4.4 has no fs.constants (Node 6.3 added it): the open and access flags are in the constants module there. Without it the
+    // service's own write of a Vol key to the launcher's FIFO (volume-keys.js) threw before it opened anything, and every step went
+    // through the root agent's queue instead, about a second each on the TU7000 (2026-12-15).
+    if (!FsRef.constants) FsRef.constants = require('constants');
+
+    return { Promise: PromiseRef, Buffer: BufferRef, fs: FsRef };
 }
 
 module.exports = { install: install, acceptsString: acceptsString };

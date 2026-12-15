@@ -118,5 +118,45 @@ function wgt(xml) {
     await assert.rejects(info.read(file + ';reboot'), /absolute/, 'unsafe path rejects');
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 
-  console.log('PASS Node 4 compatibility: source guards, final/alloc/from/safe-equal/isInteger shims and the callback-fs WGT reader');
+  // 8. fs.constants — absent on Node 4.4 (the TU7000's service). The Vol keys' direct write to the launcher's FIFO needs its open flags:
+  // without them it threw, and every press went through the root agent's queue (a second or more a step on the TV, 2026-12-15).
+  {
+    const shimAt = main.indexOf("require('./compat.js').install()"), volumeAt = main.indexOf("require('./volume-keys.js')");
+    assert.ok(volumeAt < 0 || shimAt < volumeAt, 'the shims must load before volume-keys.js');
+    const node4fs = {openSync: fs.openSync, writeSync: fs.writeSync, closeSync: fs.closeSync, readFileSync: fs.readFileSync, existsSync: fs.existsSync};
+    assert.equal(node4fs.constants, undefined, 'a Node 4.4 fs has no constants');
+    const source = readSource('volume-keys.js'), vm = require('vm');
+    function loadVolumeKeys(withFs) {
+      const m = {exports: {}};
+      vm.runInNewContext(source, {module: m, exports: m.exports, require: function (name) {
+        return name === 'fs' ? withFs : name.charAt(0) === '.' ? require(path.join(serviceDir, name)) : require(name);
+      }});
+      return m.exports;
+    }
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vetro-node4-fifo-'));
+    try {
+      // A plain file stands in for the FIFO: the same open flags, and it shows what was written.
+      const pipe = path.join(dir, 'tvlauncher.fifo'), press = {code: 68, action: 'down', decision: 'blocked'};
+      fs.writeFileSync(pipe, '');
+      let relayed = [], routes = [];
+      const opts = () => ({fifo: pipe, relay: function (w) { relayed.push(w); return Promise.resolve(); }, reinject: function () { return Promise.resolve(); },
+        route: function (how, errno) { routes.push(how + ':' + errno); }, state: {refused: false}});
+      assert.equal(await loadVolumeKeys(node4fs).handle(press, opts()), 'agent', 'without the shim the key goes the slow way');
+      assert.deepEqual(relayed, ['volup']); assert.deepEqual(routes, ['agent:EOTHER']);
+      assert.equal(fs.readFileSync(pipe, 'utf8'), '', 'nothing was written by the service itself');
+      compat.install({fs: node4fs});
+      assert.equal(node4fs.constants, require('constants'), 'the shim gives Node 4.4 the constants module');
+      assert.equal(node4fs.constants.O_WRONLY, fs.constants.O_WRONLY); assert.equal(node4fs.constants.O_NONBLOCK, fs.constants.O_NONBLOCK);   // none on Windows
+      relayed = []; routes = [];
+      assert.equal(await loadVolumeKeys(node4fs).handle(press, opts()), 'dock', 'with it the service writes the FIFO itself');
+      assert.deepEqual(relayed, [], 'no root agent round trip');
+      assert.deepEqual(routes, ['dock:null']);
+      assert.equal(fs.readFileSync(pipe, 'utf8'), 'volup\n');
+      const realConstants = fs.constants;
+      compat.install();
+      assert.equal(fs.constants, realConstants, 'a Node that has fs.constants keeps its own');
+    } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+  }
+
+  console.log('PASS Node 4 compatibility: source guards, final/alloc/from/safe-equal/isInteger/fs.constants shims, the Vol keys\' direct FIFO write and the callback-fs WGT reader');
 })().catch(function (error) { console.error(error); process.exitCode = 1; });
