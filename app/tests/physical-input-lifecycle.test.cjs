@@ -1,7 +1,16 @@
 'use strict';
 const assert=require('assert').strict,fs=require('fs'),path=require('path'),vm=require('vm'),crypto=require('crypto');
 const {EventEmitter}=require('events');
-const source=fs.readFileSync(path.join(__dirname,'../service/physical-input.js'),'utf8');
+const build=require('../build.cjs');
+const serviceDir=path.join(__dirname,'../service');
+const source=fs.readFileSync(path.join(serviceDir,'physical-input.js'),'utf8');
+// physical-input.js takes the helper's host, paths and staging from ./dock-runtime.js, which build.cjs writes into each package: the
+// stock profile, or the TU7000 one with VETRO_TIZEN55=1 (as dock-home-claim.test.cjs loads them). The lifecycle runs under both.
+const runtimeSource=()=>build.collectFiles().find(file=>decodeURIComponent(file.uri)==='service/dock-runtime.js').data.toString();
+const profiles={stock:runtimeSource()};
+process.env.VETRO_TIZEN55='1';
+try{profiles.tizen55=runtimeSource();}finally{delete process.env.VETRO_TIZEN55;}
+function loadRuntime(text){const context={module:{exports:{}}};vm.runInNewContext(text,context);return context.module.exports;}
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 const b64=value=>Buffer.from(value).toString('base64');
 // What /bin/sh received from a root agent before 0.7.6 (#423; SamsungTvRootAgent.cs Execute now passes the command as its own
@@ -19,8 +28,8 @@ function throughAgent(command){
     return out;
 }
 
-function fixture(options={}){
-    const servers=[],commands=[],events=[],timers=[],queued=[];
+function fixture(runtime,options={}){
+    const servers=[],commands=[],events=[],timers=[],queued=[],prepared=[];
     class Socket extends EventEmitter{
         constructor(){super();this.destroyed=false;this.writes=[];}
         write(value){this.writes.push(value);}
@@ -34,13 +43,16 @@ function fixture(options={}){
         accept(socket){this.callback(socket);}
     }
     const fakeNet={createServer(callback){const server=new Server(callback);servers.push(server);return server;}};
-    const context={module:{exports:{}},Buffer,__dirname:path.join(__dirname,'../service'),
-        require(name){return name==='net'?fakeNet:require(name);},
+    // The service's relative requires resolve from app/service, as on the TV, not from this folder.
+    const context={module:{exports:{}},Buffer,__dirname:serviceDir,
+        require(name){return name==='net'?fakeNet:name==='./dock-runtime.js'?runtime:require(name.charAt(0)==='.'?path.join(serviceDir,name):name);},
         setTimeout(callback){const timer={callback,cleared:false};timers.push(timer);return timer;},
         clearTimeout(timer){if(timer)timer.cleared=true;}};
     vm.runInNewContext(source,context);
     const bridge=new context.module.exports.Bridge((command,timeout,guard)=>{
         if(command.indexOf('cat /proc/bus/input/devices')===0)return Promise.resolve({exit_code:0,stdout:'N: Name="Smart Control"\nH: Handlers=event4\n'});
+        // The TU7000 profile stages the helper's files under /opt/share/vetro before its first launch (prepareHelper): no launch.
+        if(command.indexOf('mkdir -p ')===0){prepared.push(command);return Promise.resolve({exit_code:0});}
         if(options.deferLaunch)return new Promise((resolve,reject)=>{
             queued.push(()=>{
                 if(!guard || !guard())return reject(Error('dispatch cancelled'));
@@ -59,15 +71,18 @@ function fixture(options={}){
         return {socket,frame,auth(){socket.emit('data',Buffer.from(frame(['AUTH','123','0','0',b64('Smart Control'),b64('/dev/input/event4'),b64('evdev'),b64('TV'),'filter'].join('\t'))));},
             event(sequence){return frame('EVENT\t'+sequence+'\t'+b64(JSON.stringify({type:1,code:63,sequence,device:'Smart Control',node:'/dev/input/event4',action:'down',decision:'blocked'})));}};
     }
-    return {bridge,servers,commands,events,timers,queued,Socket,peer};
+    return {bridge,servers,commands,events,timers,queued,prepared,Socket,peer};
 }
 
-(async()=>{
+async function lifecycle(runtime){
+    const profile=runtime.profile;
+    // The helper's command line as /proc/<pid>/cmdline lists it under this profile: its host, then the DLL, then its arguments.
+    const helperArgv=(profile.helperHost||profile.host).split(' ').concat(profile.helperDll||'/opt/x/payload/SamsungTvRemoteInputAgent.dll');
     // A stop can run before queued listening/connection notifications arrive.
     // Neither notification may resurrect a listener, retain a socket or spawn
     // a helper for the cancelled attempt.
     {
-        const f=fixture(),pending=f.bridge.start('Smart Control','filter',['63']);
+        const f=fixture(runtime),pending=f.bridge.start('Smart Control','filter',['63']);
         const rejected=assert.rejects(pending,/cancelled/);
         await flush();const first=f.servers[0];f.bridge.stop();await rejected;
         first.closed=false; // A pending bind finishes after the earlier close.
@@ -80,7 +95,7 @@ function fixture(options={}){
     // The root command queue may be blocked after listen succeeds. Cancelling
     // before dispatch must prevent the native helper from being launched.
     {
-        const f=fixture({deferLaunch:true}),pending=f.bridge.start('Smart Control','filter',['63']);
+        const f=fixture(runtime,{deferLaunch:true}),pending=f.bridge.start('Smart Control','filter',['63']);
         const rejected=assert.rejects(pending,/cancelled/);
         await flush();f.servers[0].listening();assert.equal(f.queued.length,1);
         f.bridge.stop();await rejected;f.queued[0]();await flush();
@@ -89,7 +104,7 @@ function fixture(options={}){
     // Socket data already queued when stop destroyed it must not authenticate
     // the replacement attempt or emit actions into its session.
     {
-        const f=fixture(),oldPending=f.bridge.start('Smart Control','filter',['63']);
+        const f=fixture(runtime),oldPending=f.bridge.start('Smart Control','filter',['63']);
         const rejected=assert.rejects(oldPending,/cancelled/);
         await flush();const oldServer=f.servers[0];oldServer.listening();const old=f.peer(oldServer);
         f.bridge.stop();await rejected;
@@ -111,8 +126,9 @@ function fixture(options={}){
     // Event handlers may synchronously stop a bridge. A second frame already
     // in the same data chunk must not dispatch after cancellation.
     {
-        const f=fixture(),pending=f.bridge.start('Smart Control','filter',['63']);await flush();
+        const f=fixture(runtime),pending=f.bridge.start('Smart Control','filter',['63']);await flush();
         const server=f.servers[0];server.listening();const current=f.peer(server);current.auth();await pending;
+        assert.equal(f.prepared.length,profile.helperDll?1:0,'the TU7000 profile stages the helper once before it launches it');
         f.bridge.onEvent=event=>{f.events.push(event);f.bridge.stop();};
         current.socket.emit('data',Buffer.from(current.event(1)+current.event(2)));
         assert.equal(f.events.length,1);assert.equal(f.bridge.status().policy.mode,'off');
@@ -122,14 +138,15 @@ function fixture(options={}){
     // backslash (throughAgent): on the Q80A (2026-12-09) a `\ evdev` in the pattern made every helper start a syntax error. So the launch must
     // reach the shell unchanged, and the pattern is tried on real /proc/<pid>/cmdline contents (NUL-separated) read as the loop reads them.
     {
-        const f=fixture(),pending=f.bridge.start('Smart Control','filter',['63']);await flush();
+        const f=fixture(runtime),pending=f.bridge.start('Smart Control','filter',['63']);await flush();
         f.servers[0].listening();await flush();
         const command=f.commands.find(c=>c.includes('kill -9'));
         assert.ok(command,'a filter start ends stale helpers');
         assert.equal(throughAgent(command),command,'the root agent passes the helper launch on unchanged (no backslash)');
         const cp=require('child_process'),os=require('os');
         cp.execFileSync('sh',['-n','-c',throughAgent(command)]);
-        const pattern=/case "[^"]*" in (.*?)\) kill -9/.exec(throughAgent(command))[1];
+        // The pattern of the case that reads the whole command line, not of the host check before it (case "$(head -c 22 ...)").
+        const pattern=/case "\$\(cat \$d\/cmdline[^"]*" in (.*?)\) kill -9/.exec(throughAgent(command))[1];
         const read=/case "(\$\(cat \$d\/cmdline[^"]*)" in/.exec(throughAgent(command));
         assert.ok(read,'the loop reads each process with cat, which needs no NUL translation');
         const dir=fs.mkdtempSync(path.join(os.tmpdir(),'vetro-stale-'));
@@ -137,7 +154,7 @@ function fixture(options={}){
             const file=path.join(dir,'cmdline');fs.writeFileSync(file,Buffer.from(args.join('\0')+'\0'));
             return cp.execFileSync('sh',['-c','d=$1; { case "'+read[1].replace('$d/cmdline','$d')+'" in '+pattern+') echo kill;; *) echo keep;; esac; } 2>/dev/null','sh',file]).toString().trim();
         };
-        const dll=['/usr/bin/dotnet','/opt/x/payload/SamsungTvRemoteInputAgent.dll','127.0.0.1','4000','/tmp/t'];
+        const dll=helperArgv.concat('127.0.0.1','4000','/tmp/t');
         assert.equal(hit(dll.concat('Smart Control@/dev/input/event4','evdev','TV','filter','63')),'kill','same node');
         assert.equal(hit(dll.concat('wt61p807 rc device@/dev/input/event1','evdev','TV','filter','63')),'keep','another remote');
         assert.equal(hit(dll.concat('Smart Control@/dev/input/event41','evdev','TV','filter','63')),'keep','a node that only starts the same');
@@ -149,7 +166,7 @@ function fixture(options={}){
     // event1's start must not end event10's helper, and event10's start must end its own: with `tr '\0' ' '` doubled by an agent before 0.7.6, the
     // digit 0 turned into a space and event10's helper looked like event1's.
     {
-        const f=fixture(),pending=f.bridge.start('Smart Control','filter',['63']);await flush();
+        const f=fixture(runtime),pending=f.bridge.start('Smart Control','filter',['63']);await flush();
         f.servers[0].listening();await flush();
         const command=throughAgent(f.commands.find(c=>c.includes('kill -9')));
         f.bridge.stop();await pending.catch(()=>{});
@@ -158,11 +175,16 @@ function fixture(options={}){
         assert.ok(loop,'the stale loop leads the launch');
         // The same loop body over a fake /proc with one helper on event10: `kill -9` is replaced by an echo of the pid.
         fs.mkdirSync(path.join(dir,'4242'));
-        fs.writeFileSync(path.join(dir,'4242','cmdline'),Buffer.from(['/usr/bin/dotnet','/opt/x/payload/SamsungTvRemoteInputAgent.dll','127.0.0.1','4000','/tmp/t','Smart Control@/dev/input/event10','evdev','TV','filter','63',''].join('\0')));
+        fs.writeFileSync(path.join(dir,'4242','cmdline'),Buffer.from(helperArgv.concat('127.0.0.1','4000','/tmp/t','Smart Control@/dev/input/event10','evdev','TV','filter','63','').join('\0')));
         const run=node=>cp.execFileSync('sh',['-c','{ for d in '+dir+'/[0-9]*; do '+loop[1].replace(/@\/dev\/input\/event4evdev/,'@/dev/input/'+node+'evdev').replace(/\$\{d#\/proc\/\}/,'${d##*/}').replace('kill -9','echo')+'; done; } 2>/dev/null']).toString().trim();
         assert.equal(run('event1'),'','starting event1 leaves event10\'s helper');
         assert.equal(run('event10'),'4242','starting event10 ends its own stale helper');
         fs.rmSync(dir,{recursive:true,force:true});
     }
-    console.log('PASS physical input lifecycle: cancelled listeners and peers cannot launch, authenticate or dispatch into a replacement session');
+}
+
+(async()=>{
+    assert.deepEqual(Object.keys(profiles).map(name=>loadRuntime(profiles[name]).profile.name),['stock','tizen55']);
+    for(const name of Object.keys(profiles))await lifecycle(loadRuntime(profiles[name]));
+    console.log('PASS physical input lifecycle (stock and TU7000 profiles): cancelled listeners and peers cannot launch, authenticate or dispatch into a replacement session');
 })().catch(error=>{console.error(error);process.exitCode=1;});
